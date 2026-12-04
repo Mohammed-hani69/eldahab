@@ -145,8 +145,8 @@
                 <span class="total-value">{{ (invoice.paid_amount or 0)|qty }} ج.م</span>
             </div>
             <div class="grand-total compact-total total-box total-grand">
-                <span class="total-label"><i class="fas fa-exclamation-triangle" style="margin-left:4px;"></i> إجمالي المستحقات</span>
-                <span class="total-value">{{ balance_after|qty }} ج.م</span>
+                <span class="total-label"><i class="fas fa-exclamation-triangle" style="margin-left:4px;"></i> إجمالي المستحق</span>
+                <span class="total-value">{{ total_due|qty }} ج.م</span>
             </div>
             {% else %}
             <div class="grand-total compact-total total-box total-invoice">
@@ -224,7 +224,7 @@
                                     <i class="fas fa-receipt" style="margin-left:4px;"></i> اجمالي دفعات هذه الفترة: {{ "{:,.0f}".format(cust_total_paid) }} ج.م
                                 </div>
                                 <div style="font-weight:800;font-size:0.85rem;color:#dc2626;">
-                                    المتبقي الكلي من حساب العميل: {{ "{:,.0f}".format(cust_balance) }} ج.م
+                                    المتبقي الكلي من حساب العميل: {{ "{:,.0f}".format(total_customer_balance) }} ج.م
                                     <i class="fas fa-exclamation-circle" style="margin-right:4px;"></i>
                                 </div>
                             </div>

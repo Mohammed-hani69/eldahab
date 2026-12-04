@@ -1625,6 +1625,12 @@ def invoice_view(invoice_id):
     # لا تستمر اللقطة القديمة بعد تعديل/حذف فاتورة أو حركة سابقة.
     prev_saved = _customer_balance_before(inv.customer_id, inv.date, exclude_id=inv.id)
     inv.previous_due = prev_saved
+    # اجمالي الفاتورة بعد الخصم
+    inv_net = (inv.total or 0) - (inv.discount or 0)
+    # اجمالي المستحق = اخر المستحقات + اجمالي الفاتورة - الدفعة المدفوعة مقدما
+    total_due = max(0, (prev_saved or 0) + inv_net - (inv.paid_amount or 0))
+    # المتبقي الكلي من حساب العميل = اجمالي المستحقات - اجمالي الدفعات
+    total_customer_balance = max(0, total_due - cust_total_paid)
     after_saved = max(0, round(cust.balance(), 2))
     inv.balance_after = after_saved
     return render_template('invoice_view.html', invoice=inv,
@@ -1633,7 +1639,9 @@ def invoice_view(invoice_id):
         previous_dues=max(0, prev_saved), balance_after=max(0, after_saved),
         customer_payments=customer_payments,
         cust_total_paid=round(cust_total_paid, 2),
-        cust_balance=round(cust_balance, 2))
+        cust_balance=round(cust_balance, 2),
+        total_due=total_due,
+        total_customer_balance=total_customer_balance)
 
 
 @app.route('/invoices/<int:invoice_id>/delete', methods=['POST'])
