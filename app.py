@@ -2673,9 +2673,11 @@ def purchase_view(purchase_id):
     supp_total_paid = sum(pay.amount or 0 for pay in supplier_payments)
     supp_balance = sup.balance()
 
-    # المستحق المعروض في أمر الشراء يساوي رصيد المورد النهائي الحالي.
     prev_saved = _supplier_balance_before(p.supplier_id, p.date, exclude_id=p.id)
     p.previous_due = prev_saved
+    purchase_net = (p.total or 0) - (p.discount or 0)
+    total_due = max(0, (prev_saved or 0) + purchase_net - (p.paid_amount or 0))
+    total_supplier_balance = max(0, total_due - supp_total_paid)
     after_saved = max(0, round(supp_balance, 2))
     p.balance_after = after_saved
 
@@ -2687,7 +2689,9 @@ def purchase_view(purchase_id):
         purchase_payments=p.payments,
         supplier_payments=supplier_payments,
         supp_total_paid=round(supp_total_paid, 2),
-        supp_balance=round(supp_balance, 2))
+        supp_balance=round(supp_balance, 2),
+        total_due=total_due,
+        total_supplier_balance=total_supplier_balance)
 
 
 @app.route('/purchases/<int:purchase_id>/edit', methods=['GET', 'POST'])
