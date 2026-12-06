@@ -4,7 +4,7 @@ import json
 from functools import wraps
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, session, g
 from werkzeug.utils import secure_filename
-from models import (db, Customer, Invoice, InvoiceItem, Payment, Return, ReturnItem,
+from models import (db, Customer, Invoice, InvoiceItem, CustomerItemPrice, Payment, Return, ReturnItem,
                     Supplier, Purchase, PurchaseItem, SupplierPayment,
                     SupplierReturn, SupplierReturnItem,
                     InstallmentPlan, Installment, InstallmentPayment,
@@ -147,6 +147,7 @@ PAGE_MAP = {
     'customers_list': 'customers',
     'customer_add': 'customer_add',
     'customer_profile': 'customers',
+    'customer_product_price_edit': 'customers',
     'customer_edit': 'customers',
     'customer_delete': 'customers',
     'invoices_list': 'invoices',
@@ -1127,10 +1128,63 @@ def customer_profile(customer_id):
     payments = Payment.query.filter_by(customer_id=c.id).order_by(Payment.date.desc()).all()
     returns = Return.query.filter_by(customer_id=c.id).order_by(Return.date.desc()).all()
     installment_plans = InstallmentPlan.query.filter_by(customer_id=c.id).order_by(InstallmentPlan.date.desc()).all()
+    price_overrides = {
+        price.item_name: price
+        for price in CustomerItemPrice.query.filter_by(customer_id=c.id).all()
+    }
+    latest_items = InvoiceItem.query.join(Invoice).filter(
+        Invoice.customer_id == c.id
+    ).order_by(InvoiceItem.id.desc()).all()
+    sold_products = {}
+    for item in latest_items:
+        if item.item_name in sold_products:
+            continue
+        override = price_overrides.get(item.item_name)
+        use_override = override and override.based_on_invoice_item_id >= item.id
+        sold_products[item.item_name] = {
+            'item': item,
+            'price': override.unit_price if use_override else item.unit_price,
+        }
     return render_template('customer_profile.html', customer=c,
         invoices=invoices, payments=payments, returns=returns,
         installment_plans=installment_plans, ACCOUNT_TYPES=ACCOUNT_TYPES,
-        PAYMENT_TYPES=PAYMENT_TYPES)
+        PAYMENT_TYPES=PAYMENT_TYPES, sold_products=sold_products.values())
+
+
+@app.route('/customers/<int:customer_id>/products/<int:invoice_item_id>/price', methods=['POST'])
+@login_required
+def customer_product_price_edit(customer_id, invoice_item_id):
+    customer = Customer.query.get_or_404(customer_id)
+    invoice_item = InvoiceItem.query.join(Invoice).filter(
+        Invoice.customer_id == customer.id,
+        InvoiceItem.id == invoice_item_id
+    ).first_or_404()
+    latest_item = InvoiceItem.query.join(Invoice).filter(
+        Invoice.customer_id == customer.id,
+        InvoiceItem.item_name == invoice_item.item_name
+    ).order_by(InvoiceItem.id.desc()).first()
+
+    try:
+        unit_price = float(request.form.get('unit_price', ''))
+    except (TypeError, ValueError):
+        unit_price = 0
+    if unit_price <= 0:
+        flash('يجب إدخال سعر أكبر من صفر', 'danger')
+        return redirect(url_for('customer_profile', customer_id=customer.id))
+
+    price = CustomerItemPrice.query.filter_by(
+        customer_id=customer.id,
+        item_name=invoice_item.item_name
+    ).first()
+    if not price:
+        price = CustomerItemPrice(customer_id=customer.id, item_name=invoice_item.item_name)
+        db.session.add(price)
+    price.unit_price = unit_price
+    price.based_on_invoice_item_id = latest_item.id
+    price.updated_at = datetime.utcnow()
+    db.session.commit()
+    flash('تم تحديث سعر المنتج لهذا التاجر', 'success')
+    return redirect(url_for('customer_profile', customer_id=customer.id))
 
 
 def _customer_statement_rows(c):
@@ -1247,6 +1301,7 @@ def customer_delete(customer_id):
         db.session.query(Return.id).filter_by(customer_id=c.id)
     )).delete(synchronize_session='fetch')
     Return.query.filter_by(customer_id=c.id).delete()
+    CustomerItemPrice.query.filter_by(customer_id=c.id).delete()
     db.session.delete(c)
     db.session.commit()
     flash('تم حذف العميل بنجاح', 'success')
@@ -3349,6 +3404,19 @@ def api_item_price():
             Invoice.customer_id == int(customer_id),
             InvoiceItem.item_name == name
         ).order_by(InvoiceItem.id.desc()).first()
+        customer_price = CustomerItemPrice.query.filter_by(
+            customer_id=int(customer_id),
+            item_name=name
+        ).first()
+        if customer_price and customer_price.unit_price > 0 and (
+            not cust_inv_item or customer_price.based_on_invoice_item_id >= cust_inv_item.id
+        ):
+            return jsonify({
+                'found': True,
+                'selling_price': customer_price.unit_price,
+                'unit_price': customer_price.unit_price,
+                'source': 'customer'
+            })
         if cust_inv_item and (cust_inv_item.unit_price or 0) > 0:
             return jsonify({
                 'found': True,

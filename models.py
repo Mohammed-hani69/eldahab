@@ -150,6 +150,18 @@ class InvoiceItem(db.Model):
     total = db.Column(db.Float, nullable=False, default=0)
 
 
+class CustomerItemPrice(db.Model):
+    __tablename__ = 'customer_item_prices'
+    __table_args__ = (db.UniqueConstraint('customer_id', 'item_name', name='uq_customer_item_price'),)
+
+    id = db.Column(db.Integer, primary_key=True)
+    customer_id = db.Column(db.Integer, db.ForeignKey('customers.id'), nullable=False)
+    item_name = db.Column(db.String(300), nullable=False)
+    unit_price = db.Column(db.Float, nullable=False)
+    based_on_invoice_item_id = db.Column(db.Integer, nullable=False)
+    updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
+
+
 class Payment(db.Model):
     __tablename__ = 'payments'
     id = db.Column(db.Integer, primary_key=True)
