@@ -1410,15 +1410,22 @@ def invoices_list():
 def _invoice_stock_form_context(invoice=None):
     settings = WarehouseSalesInvoice.query.filter_by(invoice_id=invoice.id).first() if invoice else None
     stock_lines = {}
+    warehouse_options = {}
     if settings:
         stock_lines = {
             line.invoice_item_id: line
             for line in WarehouseSalesLine.query.filter_by(invoice_id=invoice.id).all()
         }
+        for item_id, line in stock_lines.items():
+            warehouse_options[item_id] = WarehouseStock.query.join(Warehouse).filter(
+                WarehouseStock.product_id == line.product_id,
+                Warehouse.is_active.is_(True),
+            ).order_by(Warehouse.name).all()
     return {
         'invoice_stock_mode': invoice is None or settings is not None,
         'warehouse_sales_invoice': settings,
         'warehouse_sales_lines': stock_lines,
+        'invoice_stock_warehouse_options': warehouse_options,
         'show_warehouse_names': settings.show_warehouse_name if settings else False,
     }
 
@@ -3695,15 +3702,21 @@ def api_invoice_stock_products():
         (WarehouseProduct.item_name.like(f'%{query}%')
          | WarehouseProduct.carton_number.like(f'%{query}%'))
     ).order_by(WarehouseProduct.item_name, Warehouse.name).limit(60).all()
-    return jsonify([{
-        'product_id': product.id,
-        'warehouse_id': warehouse.id,
-        'carton_number': product.carton_number,
-        'item_name': product.item_name,
-        'warehouse_name': warehouse.name,
-        'available_quantity': stock.quantity,
-        'unit_price': product.unit_price,
-    } for product, stock, warehouse in rows])
+    products = {}
+    for product, stock, warehouse in rows:
+        item = products.setdefault(product.id, {
+            'product_id': product.id,
+            'carton_number': product.carton_number,
+            'item_name': product.item_name,
+            'unit_price': product.unit_price,
+            'warehouses': [],
+        })
+        item['warehouses'].append({
+            'warehouse_id': warehouse.id,
+            'warehouse_name': warehouse.name,
+            'available_quantity': stock.quantity,
+        })
+    return jsonify(list(products.values()))
 
 
 @app.route('/api/search-customers')

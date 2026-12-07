@@ -84,7 +84,6 @@ def _parse_warehouse_workbook(file_storage):
 		if missing_headers:
 			return [], [], missing_headers
 
-		existing_codes = {row[0] for row in db.session.query(WarehouseProduct.carton_number).all()}
 		seen_codes = set()
 		products = []
 		skipped_rows = []
@@ -117,9 +116,7 @@ def _parse_warehouse_workbook(file_storage):
 				reasons.append('رصيد أول المدة مفقود أو غير صالح')
 			if unit_price is None:
 				reasons.append('السعر مفقود أو غير صالح')
-			if carton_number and carton_number in existing_codes:
-				reasons.append('رقم الكرتونة موجود مسبقًا ولم يتم تعديل المنتج')
-			elif carton_number and carton_number in seen_codes:
+			if carton_number and carton_number in seen_codes:
 				reasons.append('رقم الكرتونة مكرر في هذا الملف')
 
 			if reasons:
@@ -776,21 +773,29 @@ def warehouse_product_import_confirm(warehouse_id):
 	existing_codes = set()
 	for row in payload.get('products', []):
 		carton_number = row['carton_number']
-		if carton_number in existing_codes or WarehouseProduct.query.filter_by(carton_number=carton_number).first():
-			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة أصبح موجودًا قبل التأكيد'})
-			existing_codes.add(carton_number)
+		if carton_number in existing_codes:
+			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة مكرر في هذا الملف'})
+			continue
+		existing_codes.add(carton_number)
+		product = WarehouseProduct.query.filter_by(carton_number=carton_number).first()
+		if product and WarehouseStock.query.filter_by(warehouse_id=warehouse.id, product_id=product.id).first():
+			skipped_rows.append({'row': row['row'], 'reason': 'الصنف موجود بالفعل في هذا المخزن'})
+			continue
+		if product and (product.item_name != row['item_name'] or product.carton_quantity != row['carton_quantity']):
+			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة مرتبط ببيانات منتج مختلفة'})
 			continue
 
 		try:
 			with db.session.begin_nested():
-				product = WarehouseProduct(
-					carton_number=carton_number,
-					item_name=row['item_name'],
-					carton_quantity=row['carton_quantity'],
-					unit_price=row['unit_price'],
-				)
-				db.session.add(product)
-				db.session.flush()
+				if product is None:
+					product = WarehouseProduct(
+						carton_number=carton_number,
+						item_name=row['item_name'],
+						carton_quantity=row['carton_quantity'],
+						unit_price=row['unit_price'],
+					)
+					db.session.add(product)
+					db.session.flush()
 				db.session.add(WarehouseStock(
 					warehouse_id=warehouse.id,
 					product_id=product.id,
@@ -807,11 +812,9 @@ def warehouse_product_import_confirm(warehouse_id):
 				))
 				db.session.flush()
 		except IntegrityError:
-			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة مسجل بالفعل'})
-			existing_codes.add(carton_number)
+			skipped_rows.append({'row': row['row'], 'reason': 'الصنف مسجل بالفعل في هذا المخزن'})
 		else:
 			imported += 1
-			existing_codes.add(carton_number)
 
 	report = WarehouseImportReport(
 		warehouse_id=warehouse.id,
