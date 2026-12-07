@@ -177,7 +177,15 @@ a { color: inherit; }
 .stock-adjust-form .access-select { min-height: 34px; padding: 4px; font-size: 0.78rem; }
 .stock-adjust-form input { width: 100%; min-width: 0; min-height: 34px; padding: 5px 7px; font-size: 0.8rem; }
 .access-icon-button { width: 34px; height: 34px; border: 0; border-radius: 5px; background: var(--access-green); color: #fff; cursor: pointer; }
-.edit-stock-link { display: grid; place-items: center; background: #f7f0df; color: #80601d; text-decoration: none; }
+.stock-actions-cell { white-space: nowrap; }
+.stock-actions { display: flex; align-items: center; justify-content: center; gap: 8px; }
+.stock-actions form { display: inline-flex; margin: 0; }
+.stock-action-button { display: inline-grid; place-items: center; width: 36px; height: 36px; border: 1px solid transparent; border-radius: 8px; box-shadow: 0 1px 3px rgba(15, 37, 64, 0.1); transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease, transform 0.18s ease, box-shadow 0.18s ease; }
+.edit-stock-link { background: #fff7df; border-color: #f0d58b; color: #8a6411; text-decoration: none; }
+.edit-stock-link:hover { background: #f3d982; border-color: #d7b64f; color: #5e4308; box-shadow: 0 3px 8px rgba(138, 100, 17, 0.2); transform: translateY(-1px); }
+.delete-stock-button { background: #fff0ef; border-color: #f0b4b0; color: #b42318; }
+.delete-stock-button:hover { background: #c9362b; border-color: #b42318; color: #fff; box-shadow: 0 3px 8px rgba(180, 35, 24, 0.24); transform: translateY(-1px); }
+.stock-action-button:focus-visible { outline: 3px solid rgba(44, 112, 184, 0.38); outline-offset: 2px; }
 .table-empty { padding: 24px !important; color: var(--access-muted); text-align: center !important; }
 .stock-quantity { color: var(--access-green); font-weight: 700; }
 .movement-add { color: var(--access-green); font-weight: 700; }

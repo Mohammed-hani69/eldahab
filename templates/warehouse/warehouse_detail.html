@@ -60,11 +60,13 @@
                         </form>
                     </td>
                     {% if g.warehouse_user.is_admin %}
-                    <td style="white-space:nowrap;">
-                        <a class="access-icon-button edit-stock-link" href="{{ url_for('warehouse.warehouse_product_edit', warehouse_id=warehouse.id, stock_id=stock.id) }}" title="تعديل بيانات الصنف"><i class="fa-solid fa-pen"></i></a>
-                        <form method="POST" action="{{ url_for('warehouse.warehouse_product_delete', warehouse_id=warehouse.id, stock_id=stock.id) }}" style="display:inline;" onsubmit="return confirm('هل أنت متأكد من حذف هذا الصنف من المخزن؟ يجب أن يكون رصيده صفرًا. ستبقى سجلاته التاريخية محفوظة.');">
-                            <button type="submit" class="access-icon-button" title="حذف الصنف من المخزن" style="color:#b42318;border-color:#f0b4b0;"><i class="fa-solid fa-trash"></i></button>
-                        </form>
+                    <td class="stock-actions-cell">
+                        <div class="stock-actions">
+                            <a class="access-icon-button stock-action-button edit-stock-link" href="{{ url_for('warehouse.warehouse_product_edit', warehouse_id=warehouse.id, stock_id=stock.id) }}" title="تعديل بيانات الصنف" aria-label="تعديل بيانات الصنف"><i class="fa-solid fa-pen"></i></a>
+                            <form method="POST" action="{{ url_for('warehouse.warehouse_product_delete', warehouse_id=warehouse.id, stock_id=stock.id) }}" onsubmit="return confirm('هل أنت متأكد من حذف هذا الصنف من المخزن؟ يجب أن يكون رصيده صفرًا. ستبقى سجلاته التاريخية محفوظة.');">
+                                <button type="submit" class="access-icon-button stock-action-button delete-stock-button" title="حذف الصنف من المخزن" aria-label="حذف الصنف من المخزن"><i class="fa-solid fa-trash"></i></button>
+                            </form>
+                        </div>
                     </td>
                     {% endif %}
                 </tr>
