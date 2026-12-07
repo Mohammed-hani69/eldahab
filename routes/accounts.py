@@ -293,6 +293,8 @@ with app.app_context():
             db.session.execute(db.text("ALTER TABLE purchases ADD COLUMN discount FLOAT DEFAULT 0"))
         if 'show_balance' not in purchase_cols:
             db.session.execute(db.text("ALTER TABLE purchases ADD COLUMN show_balance BOOLEAN DEFAULT 0"))
+        if 'show_warehouse_name' not in purchase_cols:
+            db.session.execute(db.text("ALTER TABLE purchases ADD COLUMN show_warehouse_name BOOLEAN DEFAULT 0"))
         if 'modified_by' not in purchase_cols:
             db.session.execute(db.text("ALTER TABLE purchases ADD COLUMN modified_by INTEGER"))
 
@@ -2981,6 +2983,7 @@ def purchase_add():
             supplier_id=int(request.form['supplier_id']),
             payment_type=payment_type,
             show_balance=bool(request.form.get('show_balance')),
+            show_warehouse_name=bool(request.form.get('show_warehouse_name')),
             payment_method=request.form.get('payment_method', 'cash') if payment_type in ('cash', 'installment') else 'cash',
             receipt_image=save_receipt_images(request.files.getlist('receipt_images')),
             created_by=session.get('user_id'),
@@ -3189,6 +3192,7 @@ def purchase_edit(purchase_id):
         payment_type = request.form.get('payment_type', 'cash')
         p.payment_type = payment_type
         p.show_balance = bool(request.form.get('show_balance'))
+        p.show_warehouse_name = bool(request.form.get('show_warehouse_name'))
         if payment_type in ('cash', 'installment'):
             p.payment_method = request.form.get('payment_method', 'cash')
         else:

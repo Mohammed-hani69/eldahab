@@ -280,6 +280,7 @@ class Purchase(db.Model):
     modified_by = db.Column(db.Integer, db.ForeignKey('users.id'))
     modifier = db.relationship('User', foreign_keys=[modified_by])
     show_balance = db.Column(db.Boolean, default=False)
+    show_warehouse_name = db.Column(db.Boolean, default=False)
     paid_amount = db.Column(db.Float, default=0)
     remaining = db.Column(db.Float, default=0)
     previous_due = db.Column(db.Float, default=0)
