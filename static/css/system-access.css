@@ -460,3 +460,19 @@ a { color: inherit; }
     .warehouse-card-tool-edit,
     .warehouse-card-tool-status { height: 36px; font-size: .76rem; }
 }
+
+.warehouse-detail-tabs { display:flex;gap:4px;overflow-x:auto;margin:0 0 14px;padding:0 4px;border-bottom:1px solid #dfe7e4;scrollbar-width:thin; }
+.warehouse-detail-tab { position:relative;min-width:150px;min-height:48px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:0 16px;border:0;border-bottom:3px solid transparent;background:transparent;color:var(--access-muted);font:inherit;font-size:.84rem;font-weight:700;white-space:nowrap;cursor:pointer; }
+.warehouse-detail-tab:hover { color:var(--access-green);background:#f3f8f5; }
+.warehouse-detail-tab[aria-selected="true"] { border-bottom-color:var(--access-green);color:var(--access-green); }
+.warehouse-detail-tab:focus-visible { outline:2px solid #3d7186;outline-offset:-3px; }
+.warehouse-tab-panel[hidden] { display:none!important; }
+.upload-data-panel,.transfer-panel,.transfer-history-panel,.movement-panel { margin-top:0; }
+.transfer-history-panel,.movement-panel { margin-top:14px; }
+
+@media (max-width:600px) {
+    .warehouse-detail-tabs { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;overflow:visible;padding:0; }
+    .warehouse-detail-tab { min-width:0;min-height:60px;flex-direction:column;gap:4px;padding:7px 3px 5px;font-size:.7rem;white-space:normal;text-align:center;line-height:1.25; }
+    .warehouse-detail-tab i { font-size:.95rem; }
+    .warehouse-tab-panel > .access-panel { padding:18px 12px; }
+}

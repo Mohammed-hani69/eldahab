@@ -96,6 +96,11 @@
                 <a href="{{ url_for('warehouse.warehouse_list') }}" class="nav-link {% if request.endpoint.startswith('warehouse.warehouse_') and request.endpoint != 'warehouse.warehouse_daily_sales' %}active{% endif %}">
                     <span class="icon"><i class="fas fa-warehouse"></i></span> المخازن والمنتجات
                 </a>
+                {% if g.can_access_accounts %}
+                <a href="{{ url_for('dashboard') }}" class="nav-link">
+                    <span class="icon"><i class="fas fa-calculator"></i></span> نظام الحسابات
+                </a>
+                {% endif %}
                 <div class="nav-section"><i class="fas fa-user-circle"></i> {{ warehouse_user.full_name or warehouse_user.username }}</div>
                 <a href="{{ url_for('warehouse.logout') }}" class="nav-link">
                     <span class="icon"><i class="fas fa-sign-out-alt"></i></span> تسجيل الخروج

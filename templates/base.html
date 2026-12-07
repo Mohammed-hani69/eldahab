@@ -134,6 +134,12 @@
                     <span class="icon"><i class="fas fa-chart-line"></i></span> تحليل البيانات
                 </a>
                 {% endif %}
+                {% if current_user.is_admin or current_user.has_permission('warehouse') %}
+                <div class="nav-section">المخازن</div>
+                <a href="{{ url_for('warehouse.dashboard') }}" class="nav-link">
+                    <span class="icon"><i class="fas fa-warehouse"></i></span> نظام المخازن
+                </a>
+                {% endif %}
                 {% if current_user.is_admin or current_user.has_permission('customers') or current_user.has_permission('customer_add') %}
                 <div class="nav-section">العملاء</div>
                 {% if current_user.is_admin or current_user.has_permission('customers') %}
@@ -203,12 +209,6 @@
                     <span class="icon"><i class="fas fa-plus-circle"></i></span> امر شراء جديد
                 </a>
                 {% endif %}
-                {% endif %}
-                {% if current_user.is_admin or current_user.has_permission('warehouse') %}
-                <div class="nav-section">المخازن</div>
-                <a href="{{ url_for('warehouse.dashboard') }}" class="nav-link">
-                    <span class="icon"><i class="fas fa-warehouse"></i></span> نظام المخازن
-                </a>
                 {% endif %}
                 {% if current_user.is_admin or current_user.has_permission('shipping') %}
                 <div class="nav-section">الشحن</div>

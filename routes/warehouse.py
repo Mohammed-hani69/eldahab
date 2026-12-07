@@ -477,6 +477,9 @@ def warehouse_login_required(view):
 			return redirect(url_for('dashboard'))
 
 		g.current_user = user
+		g.can_access_accounts = user.is_admin or any(
+			permission.page not in ('warehouse', 'employees') for permission in user.permissions
+		)
 		g.warehouse_user = _warehouse_actor(user)
 		return view(*args, **kwargs)
 

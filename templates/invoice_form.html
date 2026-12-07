@@ -159,7 +159,7 @@
                     <button type="button" class="btn btn-gold btn-sm" onclick="addRow()"><i class="fas fa-plus"></i> اضافة صنف</button>
                 </div>
                 <div class="data-card-body" style="padding:16px;">
-                    <div class="item-row invoice-row header" style="grid-template-columns:40px 1fr 90px 60px 110px 110px 36px;">
+                    <div class="item-row invoice-row header" style="grid-template-columns:40px minmax(0,1fr) 80px 60px 110px 110px 36px;">
                         <span>#</span>
                         <span>اسم الصنف</span>
                         <span>الكمية</span>
@@ -264,7 +264,7 @@
 </form>
 
 <style>
-#itemsBody > .item-row.invoice-row { grid-template-columns:40px 1fr 90px 60px 110px 110px 36px; }
+#itemsBody > .item-row.invoice-row { grid-template-columns:40px minmax(0,1fr) 80px 60px 110px 110px 36px; }
 .autocomplete-wrap { position: relative; }
 .autocomplete-dropdown {
     display: none;

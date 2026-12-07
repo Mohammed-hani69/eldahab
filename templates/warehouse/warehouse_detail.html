@@ -3,6 +3,7 @@
 {% block page_class %}warehouse-wide{% endblock %}
 {% block header_action %}<a href="{{ url_for('warehouse.warehouse_list') }}">كل المخازن</a>{% endblock %}
 {% block content %}
+{% set active_tab = 'upload' if import_result else 'stock' %}
 <section class="access-panel">
     <div class="access-toolbar">
         <div>
@@ -21,41 +22,17 @@
         </div>
     </div>
     {% if warehouse.notes %}<p class="access-note">{{ warehouse.notes }}</p>{% endif %}
-    {% if import_result %}
-    <div class="import-result" role="status">
-        <strong>اكتمل الاستيراد: {{ import_result.imported }} صنف.</strong>
-        {% if import_result.skipped_rows %}
-        <p>لم يتم رفع {{ import_result.skipped_rows|length }} صف. أرقام الصفوف وأسباب التخطي:</p>
-        <div class="access-table-wrap import-report-wrap">
-            <table class="access-table">
-                <thead><tr><th>رقم الصف في Excel</th><th>سبب التخطي</th></tr></thead>
-                <tbody>
-                    {% for row in import_result.skipped_rows %}
-                    <tr><td>{{ row.row }}</td><td>{{ row.reason }}</td></tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-        {% else %}
-        <p>تم رفع جميع الصفوف الصالحة، ولم يتم تخطي أي صف.</p>
-        {% endif %}
-    </div>
-    {% endif %}
-    {% if g.warehouse_user.is_admin and warehouse.is_active %}
-    <div class="excel-import-tools">
-        <div>
-            <strong><i class="fa-solid fa-file-excel"></i> استيراد المنتجات من Excel</strong>
-            <small>ارفع ملف .xlsx بالأعمدة المحددة، ثم راجع المعاينة قبل الإضافة.</small>
-        </div>
-        <div class="excel-import-actions">
-            <a class="access-button small import-template-button" href="{{ url_for('warehouse.warehouse_product_import_template', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-download"></i> تنزيل القالب</a>
-            <form method="POST" action="{{ url_for('warehouse.warehouse_product_import_preview', warehouse_id=warehouse.id) }}" enctype="multipart/form-data">
-                <input type="file" name="workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
-                <button type="submit" class="access-button small"><i class="fa-solid fa-magnifying-glass"></i> معاينة الملف</button>
-            </form>
-        </div>
-    </div>
-    {% endif %}
+</section>
+
+<div class="warehouse-detail-tabs" role="tablist" aria-label="أقسام المخزن">
+    <button type="button" class="warehouse-detail-tab" id="tab-stock" role="tab" aria-controls="panel-stock" aria-selected="{{ 'true' if active_tab == 'stock' else 'false' }}" tabindex="{{ '0' if active_tab == 'stock' else '-1' }}" data-warehouse-tab="stock"><i class="fa-solid fa-boxes-stacked"></i><span>الأصناف والأرصدة</span></button>
+    <button type="button" class="warehouse-detail-tab" id="tab-upload" role="tab" aria-controls="panel-upload" aria-selected="{{ 'true' if active_tab == 'upload' else 'false' }}" tabindex="{{ '0' if active_tab == 'upload' else '-1' }}" data-warehouse-tab="upload"><i class="fa-solid fa-file-import"></i><span>رفع الداتا</span></button>
+    <button type="button" class="warehouse-detail-tab" id="tab-transfers" role="tab" aria-controls="panel-transfers" aria-selected="{{ 'true' if active_tab == 'transfers' else 'false' }}" tabindex="{{ '0' if active_tab == 'transfers' else '-1' }}" data-warehouse-tab="transfers"><i class="fa-solid fa-right-left"></i><span>الترحيلات</span></button>
+    <button type="button" class="warehouse-detail-tab" id="tab-movements" role="tab" aria-controls="panel-movements" aria-selected="{{ 'true' if active_tab == 'movements' else 'false' }}" tabindex="{{ '0' if active_tab == 'movements' else '-1' }}" data-warehouse-tab="movements"><i class="fa-solid fa-clock-rotate-left"></i><span>آخر حركات المخزن</span></button>
+</div>
+
+<section class="warehouse-tab-panel" id="panel-stock" role="tabpanel" aria-labelledby="tab-stock" data-warehouse-panel="stock" {% if active_tab != 'stock' %}hidden{% endif %}>
+<section class="access-panel">
     <div class="warehouse-list-heading"><h2>الأصناف والأرصدة</h2><span class="warehouse-card-count">{{ stocks|length }} صنف</span></div>
     <div class="access-table-wrap">
         <table class="access-table stock-table">
@@ -87,7 +64,52 @@
         </table>
     </div>
 </section>
+</section>
 
+<section class="warehouse-tab-panel" id="panel-upload" role="tabpanel" aria-labelledby="tab-upload" data-warehouse-panel="upload" {% if active_tab != 'upload' %}hidden{% endif %}>
+    <section class="access-panel upload-data-panel">
+        <div class="warehouse-list-heading"><h2><i class="fa-solid fa-file-import"></i> رفع الداتا</h2></div>
+        {% if import_result %}
+        <div class="import-result" role="status">
+            <strong>اكتمل الاستيراد: {{ import_result.imported }} صنف.</strong>
+            {% if import_result.skipped_rows %}
+            <p>لم يتم رفع {{ import_result.skipped_rows|length }} صف. أرقام الصفوف وأسباب التخطي:</p>
+            <div class="access-table-wrap import-report-wrap">
+                <table class="access-table">
+                    <thead><tr><th>رقم الصف في Excel</th><th>سبب التخطي</th></tr></thead>
+                    <tbody>
+                        {% for row in import_result.skipped_rows %}
+                        <tr><td>{{ row.row }}</td><td>{{ row.reason }}</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+            <p>تم رفع جميع الصفوف الصالحة، ولم يتم تخطي أي صف.</p>
+            {% endif %}
+        </div>
+        {% endif %}
+        {% if g.warehouse_user.is_admin and warehouse.is_active %}
+        <div class="excel-import-tools">
+            <div>
+                <strong><i class="fa-solid fa-file-excel"></i> استيراد المنتجات من Excel</strong>
+                <small>ارفع ملف .xlsx بالأعمدة المحددة، ثم راجع المعاينة قبل الإضافة.</small>
+            </div>
+            <div class="excel-import-actions">
+                <a class="access-button small import-template-button" href="{{ url_for('warehouse.warehouse_product_import_template', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-download"></i> تنزيل القالب</a>
+                <form method="POST" action="{{ url_for('warehouse.warehouse_product_import_preview', warehouse_id=warehouse.id) }}" enctype="multipart/form-data">
+                    <input type="file" name="workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+                    <button type="submit" class="access-button small"><i class="fa-solid fa-magnifying-glass"></i> معاينة الملف</button>
+                </form>
+            </div>
+        </div>
+        {% else %}
+        <p class="access-note">رفع البيانات متاح لمدير المخازن فقط.</p>
+        {% endif %}
+    </section>
+</section>
+
+<section class="warehouse-tab-panel" id="panel-transfers" role="tabpanel" aria-labelledby="tab-transfers" data-warehouse-panel="transfers" {% if active_tab != 'transfers' %}hidden{% endif %}>
 {% if destination_warehouses %}
 <section class="access-panel transfer-panel" id="warehouse-transfer">
     <div class="warehouse-list-heading">
@@ -161,7 +183,9 @@
         </table>
     </div>
 </section>
+</section>
 
+<section class="warehouse-tab-panel" id="panel-movements" role="tabpanel" aria-labelledby="tab-movements" data-warehouse-panel="movements" {% if active_tab != 'movements' %}hidden{% endif %}>
 <section class="access-panel movement-panel">
     <div class="warehouse-list-heading"><h2>آخر حركات المخزن</h2><span class="warehouse-card-count">آخر 30 حركة</span></div>
     <div class="access-table-wrap">
@@ -184,4 +208,24 @@
         </table>
     </div>
 </section>
+</section>
+{% endblock %}
+
+{% block scripts %}
+{{ super() }}
+<script>
+document.querySelectorAll('[data-warehouse-tab]').forEach(function(tab) {
+    tab.addEventListener('click', function() {
+        var selected = this.dataset.warehouseTab;
+        document.querySelectorAll('[data-warehouse-tab]').forEach(function(item) {
+            var active = item.dataset.warehouseTab === selected;
+            item.setAttribute('aria-selected', active ? 'true' : 'false');
+            item.tabIndex = active ? 0 : -1;
+        });
+        document.querySelectorAll('[data-warehouse-panel]').forEach(function(panel) {
+            panel.hidden = panel.dataset.warehousePanel !== selected;
+        });
+    });
+});
+</script>
 {% endblock %}

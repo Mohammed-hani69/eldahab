@@ -87,20 +87,25 @@ def login_required(f):
 def get_first_permitted_page(user):
     if user.is_admin:
         return 'dashboard'
-    order = ['dashboard', 'warehouse', 'customers', 'invoices', 'payments', 'installments_list',
-             'supplier_installments_list', 'suppliers', 'purchases', 'shipping', 'employees']
+    order = ['dashboard', 'analytics', 'customers', 'customer_add', 'invoices', 'invoice_add', 'payments',
+             'installments_list', 'supplier_installments_list', 'suppliers', 'supplier_add', 'purchases',
+             'purchase_add', 'shipping', 'warehouse']
     endpoint_map = {
         'dashboard': 'dashboard',
+        'analytics': 'analytics',
         'warehouse': 'warehouse.dashboard',
         'customers': 'customers_list',
+        'customer_add': 'customer_add',
         'invoices': 'invoices_list',
+        'invoice_add': 'invoice_add',
         'payments': 'payments_list',
         'installments_list': 'installments_list',
         'supplier_installments_list': 'supplier_installments_list',
         'suppliers': 'suppliers_list',
+        'supplier_add': 'supplier_add',
         'purchases': 'purchases_list',
+        'purchase_add': 'purchase_add',
         'shipping': 'shipping_list',
-        'employees': 'employees_list',
     }
     for p in order:
         if user.has_permission(p):
