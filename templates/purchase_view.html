@@ -26,6 +26,11 @@
         <div><strong>العنوان:</strong> {{ purchase.supplier.address or '—' }}</div>
         <div><strong>التاريخ:</strong> {{ purchase.date.strftime('%Y-%m-%d') }}</div>
     </div>
+    {% if warehouse_receipt %}
+    <div class="invoice-info compact-info" style="margin-top:8px;">
+        <div><strong>مخزن الاستلام:</strong> {{ warehouse_receipt.warehouse.name }}</div>
+    </div>
+    {% endif %}
     <div class="invoice-meta-row">
         <div class="compact-payment-bar" style="border-bottom:none;flex:1;">
             <span style="font-size:0.78rem;color:var(--text-secondary);">نوع الدفع:</span>

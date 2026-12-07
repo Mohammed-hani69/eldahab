@@ -26,14 +26,14 @@
         </div>
         <img src="{{ url_for('static', filename='logo.png') }}" alt="Logo" class="splash-logo">
         <h1 class="splash-title"><span>El Dahab</span> Trading</h1>
-        <p class="splash-subtitle">نظام المحاسبة - مستلزمات الفنادق</p>
+        <p class="splash-subtitle">أنظمة إدارة الذهب</p>
         <div class="splash-loader">
             <div class="splash-loader-bar"></div>
         </div>
     </div>
     <script>
         setTimeout(function() {
-            window.location.href = '{{ url_for("dashboard") }}';
+            window.location.href = '{{ url_for("systems") }}';
         }, 4200);
     </script>
 </body>

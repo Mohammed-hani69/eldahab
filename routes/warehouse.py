@@ -1,0 +1,1209 @@
+import json
+import re
+import secrets
+import unicodedata
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import wraps
+from io import BytesIO
+from zipfile import BadZipFile
+
+from flask import Blueprint, abort, current_app, flash, g, jsonify, redirect, render_template, request, send_file, session, url_for
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from openpyxl import Workbook, load_workbook
+from openpyxl.utils.exceptions import InvalidFileException
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from werkzeug.security import check_password_hash, generate_password_hash
+
+from models import Invoice, InvoiceItem, Purchase, PurchaseItem, User, db
+
+
+warehouse_bp = Blueprint('warehouse', __name__, url_prefix='/warehouse')
+
+IMPORT_HEADERS = {
+	'رقم الكرتونة': 'carton_number',
+	'اسم الصنف': 'item_name',
+	'كمية الكرتونة': 'carton_quantity',
+	'رصيد اول المده': 'opening_quantity',
+	'السعر': 'unit_price',
+}
+
+
+def _normalize_excel_header(value):
+	text = unicodedata.normalize('NFKC', str(value or '')).strip()
+	text = re.sub(r'\s+', ' ', text)
+	return text.translate(str.maketrans({'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ة': 'ه', 'ى': 'ي'}))
+
+
+def _excel_carton_number(cell):
+	value = cell.value
+	if value is None or isinstance(value, bool):
+		return None
+	if isinstance(value, str):
+		return value.strip() or None
+	try:
+		number = Decimal(str(value))
+		if not number.is_finite() or number != number.to_integral_value():
+			return None
+		text = str(int(number))
+		if re.fullmatch(r'0+', cell.number_format or ''):
+			text = text.zfill(len(cell.number_format))
+		return text
+	except (InvalidOperation, ValueError, TypeError):
+		return None
+
+
+def _excel_number(value, integer=False):
+	if value is None or isinstance(value, bool):
+		return None
+	try:
+		number = Decimal(str(value).strip().replace(',', '').replace('٬', ''))
+		if not number.is_finite() or number < 0:
+			return None
+		if integer and number != number.to_integral_value():
+			return None
+		return int(number) if integer else float(number)
+	except (InvalidOperation, ValueError, TypeError):
+		return None
+
+
+def _parse_warehouse_workbook(file_storage):
+	workbook = load_workbook(file_storage, read_only=True, data_only=True)
+	try:
+		worksheet = workbook.active
+		first_row = next(worksheet.iter_rows(min_row=1, max_row=1), ())
+		header_positions = {}
+		for index, cell in enumerate(first_row):
+			header = _normalize_excel_header(cell.value)
+			for expected, field in IMPORT_HEADERS.items():
+				if header == _normalize_excel_header(expected):
+					header_positions[field] = index
+					break
+
+		missing_headers = [header for header, field in IMPORT_HEADERS.items() if field not in header_positions]
+		if missing_headers:
+			return [], [], missing_headers
+
+		existing_codes = {row[0] for row in db.session.query(WarehouseProduct.carton_number).all()}
+		seen_codes = set()
+		products = []
+		skipped_rows = []
+		for row_number, cells in enumerate(worksheet.iter_rows(min_row=2), start=2):
+			if not any(cell.value is not None and str(cell.value).strip() for cell in cells):
+				continue
+
+			values = {
+				field: cells[index] if index < len(cells) else None
+				for field, index in header_positions.items()
+			}
+			carton_number = _excel_carton_number(values['carton_number'])
+			item_name = str(values['item_name'].value or '').strip() if values['item_name'] else ''
+			carton_quantity = _excel_number(values['carton_quantity'].value if values['carton_quantity'] else None, integer=True)
+			opening_quantity = _excel_number(values['opening_quantity'].value if values['opening_quantity'] else None)
+			unit_price = _excel_number(values['unit_price'].value if values['unit_price'] else None)
+
+			reasons = []
+			if not carton_number:
+				reasons.append('رقم الكرتونة مفقود أو غير صالح')
+			elif len(carton_number) > 120:
+				reasons.append('رقم الكرتونة أطول من المسموح')
+			if not item_name:
+				reasons.append('اسم الصنف مفقود')
+			elif len(item_name) > 300:
+				reasons.append('اسم الصنف أطول من المسموح')
+			if carton_quantity is None or carton_quantity <= 0:
+				reasons.append('كمية الكرتونة يجب أن تكون عددًا صحيحًا أكبر من صفر')
+			if opening_quantity is None:
+				reasons.append('رصيد أول المدة مفقود أو غير صالح')
+			if unit_price is None:
+				reasons.append('السعر مفقود أو غير صالح')
+			if carton_number and carton_number in existing_codes:
+				reasons.append('رقم الكرتونة موجود مسبقًا ولم يتم تعديل المنتج')
+			elif carton_number and carton_number in seen_codes:
+				reasons.append('رقم الكرتونة مكرر في هذا الملف')
+
+			if reasons:
+				skipped_rows.append({'row': row_number, 'reason': '؛ '.join(reasons)})
+				continue
+
+			seen_codes.add(carton_number)
+			products.append({
+				'row': row_number,
+				'carton_number': carton_number,
+				'item_name': item_name,
+				'carton_quantity': carton_quantity,
+				'opening_quantity': opening_quantity,
+				'unit_price': unit_price,
+			})
+		return products, skipped_rows, []
+	finally:
+		workbook.close()
+
+class WarehouseUser(db.Model):
+	__tablename__ = 'warehouse_users'
+
+	id = db.Column(db.Integer, primary_key=True)
+	username = db.Column(db.String(80), unique=True, nullable=False)
+	password_hash = db.Column(db.String(256), nullable=False)
+	full_name = db.Column(db.String(200))
+	is_admin = db.Column(db.Boolean, default=False, nullable=False)
+	is_active = db.Column(db.Boolean, default=True, nullable=False)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow)
+	last_login = db.Column(db.DateTime)
+	account_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), unique=True)
+
+	def set_password(self, password):
+		self.password_hash = generate_password_hash(password)
+
+	def check_password(self, password):
+		return check_password_hash(self.password_hash, password)
+
+
+class Warehouse(db.Model):
+	__tablename__ = 'warehouses'
+
+	id = db.Column(db.Integer, primary_key=True)
+	name = db.Column(db.String(160), unique=True, nullable=False)
+	location = db.Column(db.String(240))
+	notes = db.Column(db.Text)
+	is_active = db.Column(db.Boolean, default=True, nullable=False)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	stocks = db.relationship('WarehouseStock', backref='warehouse', lazy=True)
+
+
+class WarehouseAccess(db.Model):
+	__tablename__ = 'warehouse_access'
+	__table_args__ = (db.UniqueConstraint('user_id', 'warehouse_id', name='uq_warehouse_access_user_warehouse'),)
+
+	id = db.Column(db.Integer, primary_key=True)
+	user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+
+
+class WarehouseProduct(db.Model):
+	__tablename__ = 'warehouse_products'
+
+	id = db.Column(db.Integer, primary_key=True)
+	carton_number = db.Column(db.String(120), unique=True, nullable=False)
+	item_name = db.Column(db.String(300), nullable=False)
+	carton_quantity = db.Column(db.Integer, nullable=False)
+	unit_price = db.Column(db.Float, nullable=False, default=0)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+	stocks = db.relationship('WarehouseStock', backref='product', lazy=True)
+
+
+class WarehouseStock(db.Model):
+	__tablename__ = 'warehouse_stocks'
+	__table_args__ = (db.UniqueConstraint('warehouse_id', 'product_id', name='uq_warehouse_stock_product'),)
+
+	id = db.Column(db.Integer, primary_key=True)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	product_id = db.Column(db.Integer, db.ForeignKey('warehouse_products.id'), nullable=False)
+	quantity = db.Column(db.Float, nullable=False, default=0)
+	updated_at = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
+
+
+class WarehouseStockMovement(db.Model):
+	__tablename__ = 'warehouse_stock_movements'
+
+	id = db.Column(db.Integer, primary_key=True)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	product_id = db.Column(db.Integer, db.ForeignKey('warehouse_products.id'), nullable=False)
+	warehouse_user_id = db.Column(db.Integer, db.ForeignKey('warehouse_users.id'), nullable=True)
+	quantity_delta = db.Column(db.Float, nullable=False)
+	movement_type = db.Column(db.String(40), nullable=False)
+	note = db.Column(db.Text)
+	reference_type = db.Column(db.String(40))
+	reference_id = db.Column(db.Integer)
+	account_user_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=True)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	warehouse = db.relationship('Warehouse')
+	product = db.relationship('WarehouseProduct')
+	warehouse_user = db.relationship('WarehouseUser')
+	account_user = db.relationship('User')
+
+
+class WarehousePurchaseReceipt(db.Model):
+	__tablename__ = 'warehouse_purchase_receipts'
+
+	id = db.Column(db.Integer, primary_key=True)
+	purchase_id = db.Column(db.Integer, db.ForeignKey('purchases.id'), unique=True, nullable=False)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	warehouse_user_id = db.Column(db.Integer, db.ForeignKey('warehouse_users.id'), nullable=True)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	purchase = db.relationship('Purchase')
+	warehouse = db.relationship('Warehouse')
+	warehouse_user = db.relationship('WarehouseUser')
+
+
+class WarehousePurchaseLine(db.Model):
+	__tablename__ = 'warehouse_purchase_lines'
+
+	id = db.Column(db.Integer, primary_key=True)
+	purchase_id = db.Column(db.Integer, db.ForeignKey('purchases.id'), nullable=False)
+	purchase_item_id = db.Column(db.Integer, db.ForeignKey('purchase_items.id'), unique=True, nullable=False)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	product_id = db.Column(db.Integer, db.ForeignKey('warehouse_products.id'), nullable=False)
+	quantity = db.Column(db.Float, nullable=False)
+	purchase_item = db.relationship('PurchaseItem')
+	warehouse = db.relationship('Warehouse')
+	product = db.relationship('WarehouseProduct')
+
+
+class WarehouseImportReport(db.Model):
+	__tablename__ = 'warehouse_import_reports'
+
+	id = db.Column(db.Integer, primary_key=True)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	warehouse_user_id = db.Column(db.Integer, db.ForeignKey('warehouse_users.id'), nullable=False)
+	filename = db.Column(db.String(255), nullable=False)
+	imported_count = db.Column(db.Integer, nullable=False, default=0)
+	skipped_rows = db.Column(db.Text, nullable=False, default='[]')
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	warehouse = db.relationship('Warehouse')
+	warehouse_user = db.relationship('WarehouseUser')
+
+
+class WarehouseTransfer(db.Model):
+	__tablename__ = 'warehouse_transfers'
+
+	id = db.Column(db.Integer, primary_key=True)
+	transfer_number = db.Column(db.String(50), unique=True, nullable=False)
+	from_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	to_warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	warehouse_user_id = db.Column(db.Integer, db.ForeignKey('warehouse_users.id'), nullable=True)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	note = db.Column(db.Text)
+	from_warehouse = db.relationship('Warehouse', foreign_keys=[from_warehouse_id])
+	to_warehouse = db.relationship('Warehouse', foreign_keys=[to_warehouse_id])
+	warehouse_user = db.relationship('WarehouseUser')
+	lines = db.relationship('WarehouseTransferLine', backref='transfer', lazy=True, cascade='all, delete-orphan')
+
+
+class WarehouseTransferLine(db.Model):
+	__tablename__ = 'warehouse_transfer_lines'
+
+	id = db.Column(db.Integer, primary_key=True)
+	transfer_id = db.Column(db.Integer, db.ForeignKey('warehouse_transfers.id'), nullable=False)
+	product_id = db.Column(db.Integer, db.ForeignKey('warehouse_products.id'), nullable=False)
+	quantity = db.Column(db.Float, nullable=False)
+	product = db.relationship('WarehouseProduct')
+
+
+class WarehouseSalesInvoice(db.Model):
+	__tablename__ = 'warehouse_sales_invoices'
+
+	id = db.Column(db.Integer, primary_key=True)
+	invoice_id = db.Column(db.Integer, db.ForeignKey('invoices.id'), unique=True, nullable=False)
+	show_warehouse_name = db.Column(db.Boolean, nullable=False, default=False)
+	created_at = db.Column(db.DateTime, default=datetime.utcnow, nullable=False)
+	invoice = db.relationship('Invoice')
+
+
+class WarehouseSalesLine(db.Model):
+	__tablename__ = 'warehouse_sales_lines'
+
+	id = db.Column(db.Integer, primary_key=True)
+	invoice_id = db.Column(db.Integer, db.ForeignKey('invoices.id'), nullable=False)
+	invoice_item_id = db.Column(db.Integer, db.ForeignKey('invoice_items.id'), unique=True, nullable=False)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=False)
+	product_id = db.Column(db.Integer, db.ForeignKey('warehouse_products.id'), nullable=False)
+	quantity = db.Column(db.Float, nullable=False)
+	deducted = db.Column(db.Boolean, nullable=False, default=False)
+	deducted_at = db.Column(db.DateTime, nullable=True)
+	deducted_by = db.Column(db.Integer, db.ForeignKey('warehouse_users.id'), nullable=True)
+	invoice = db.relationship('Invoice')
+	invoice_item = db.relationship('InvoiceItem')
+	warehouse = db.relationship('Warehouse')
+	product = db.relationship('WarehouseProduct')
+	deducting_user = db.relationship('WarehouseUser')
+
+
+def confirm_sales_deduction(sales_line, warehouse_user):
+	if sales_line.deducted:
+		return 'تم خصم هذا الصنف مسبقًا.'
+
+	stock = WarehouseStock.query.filter_by(
+		warehouse_id=sales_line.warehouse_id,
+		product_id=sales_line.product_id,
+	).first()
+	if stock is None:
+		return 'لا يوجد رصيد لهذا الصنف في المخزن المحدد.'
+	if stock.quantity < sales_line.quantity:
+		return 'رصيد المخزن غير كافٍ لتأكيد خصم هذا الصنف.'
+
+	stock.quantity -= sales_line.quantity
+	sales_line.deducted = True
+	sales_line.deducted_at = datetime.utcnow()
+	sales_line.deducted_by = warehouse_user.id
+	db.session.add(WarehouseStockMovement(
+		warehouse_id=sales_line.warehouse_id,
+		product_id=sales_line.product_id,
+		warehouse_user_id=warehouse_user.id,
+		quantity_delta=-sales_line.quantity,
+		movement_type='sales_deduction',
+		note=f'خصم يدوي لفاتورة {sales_line.invoice.invoice_number}',
+		reference_type='invoice',
+		reference_id=sales_line.invoice_id,
+	))
+	return None
+
+
+def reverse_sales_deduction(sales_line, warehouse_user, reason):
+	if not sales_line.deducted:
+		return None
+
+	stock = WarehouseStock.query.filter_by(
+		warehouse_id=sales_line.warehouse_id,
+		product_id=sales_line.product_id,
+	).first()
+	if stock is None:
+		return 'لا يوجد رصيد لهذا الصنف عند محاولة عكس الخصم.'
+
+	stock.quantity += sales_line.quantity
+	sales_line.deducted = False
+	sales_line.deducted_at = None
+	sales_line.deducted_by = None
+	db.session.add(WarehouseStockMovement(
+		warehouse_id=sales_line.warehouse_id,
+		product_id=sales_line.product_id,
+		warehouse_user_id=warehouse_user.id if warehouse_user else None,
+		quantity_delta=sales_line.quantity,
+		movement_type='sales_deduction_reversal',
+		note=reason,
+		reference_type='invoice',
+		reference_id=sales_line.invoice_id,
+	))
+	return None
+
+
+def record_purchase_receipt(purchase, warehouse_id, warehouse_user_id, item_product_pairs, account_user_id=None):
+	receipt = WarehousePurchaseReceipt.query.filter_by(purchase_id=purchase.id).first()
+	if receipt is None:
+		receipt = WarehousePurchaseReceipt(
+			purchase_id=purchase.id,
+			warehouse_id=warehouse_id,
+			warehouse_user_id=warehouse_user_id,
+		)
+		db.session.add(receipt)
+	else:
+		receipt.warehouse_id = warehouse_id
+		receipt.warehouse_user_id = warehouse_user_id
+
+	for purchase_item, product in item_product_pairs:
+		stock_quantity = purchase_item.quantity
+		if purchase_item.unit_type == 'ك':
+			stock_quantity *= product.carton_quantity
+		elif purchase_item.unit_type == 'د':
+			stock_quantity *= 12
+		stock = WarehouseStock.query.filter_by(
+			warehouse_id=warehouse_id,
+			product_id=product.id,
+		).first()
+		if stock is None:
+			stock = WarehouseStock(warehouse_id=warehouse_id, product_id=product.id, quantity=0)
+			db.session.add(stock)
+		db.session.flush()
+		stock.quantity += stock_quantity
+		db.session.add(WarehousePurchaseLine(
+			purchase_id=purchase.id,
+			purchase_item_id=purchase_item.id,
+			warehouse_id=warehouse_id,
+			product_id=product.id,
+			quantity=stock_quantity,
+		))
+		db.session.add(WarehouseStockMovement(
+			warehouse_id=warehouse_id,
+			product_id=product.id,
+			warehouse_user_id=warehouse_user_id,
+			quantity_delta=stock_quantity,
+			movement_type='purchase_receipt',
+			note=f'استلام من أمر شراء {purchase.purchase_number}',
+			reference_type='purchase',
+			reference_id=purchase.id,
+			account_user_id=account_user_id,
+		))
+
+
+def reverse_purchase_receipt(purchase, warehouse_user_id, account_user_id=None):
+	receipt = WarehousePurchaseReceipt.query.filter_by(purchase_id=purchase.id).first()
+	if receipt is None:
+		return None
+
+	lines = WarehousePurchaseLine.query.filter_by(purchase_id=purchase.id).all()
+	quantities = {}
+	for line in lines:
+		key = (line.warehouse_id, line.product_id)
+		quantities[key] = quantities.get(key, 0) + line.quantity
+
+	stocks = {}
+	for (warehouse_id, product_id), quantity in quantities.items():
+		stock = WarehouseStock.query.filter_by(
+			warehouse_id=warehouse_id,
+			product_id=product_id,
+		).first()
+		if stock is None or stock.quantity < quantity:
+			return 'لا يمكن تعديل أو حذف أمر الشراء لأن جزءًا من كميته لم يعد متاحًا في المخزن.'
+		stocks[(warehouse_id, product_id)] = stock
+
+	for (warehouse_id, product_id), quantity in quantities.items():
+		stocks[(warehouse_id, product_id)].quantity -= quantity
+		db.session.add(WarehouseStockMovement(
+			warehouse_id=warehouse_id,
+			product_id=product_id,
+			warehouse_user_id=warehouse_user_id,
+			quantity_delta=-quantity,
+			movement_type='purchase_reversal',
+			note=f'عكس استلام أمر شراء {purchase.purchase_number}',
+		reference_type='purchase',
+		reference_id=purchase.id,
+			account_user_id=account_user_id,
+		))
+
+	WarehousePurchaseLine.query.filter_by(purchase_id=purchase.id).delete()
+	db.session.delete(receipt)
+	return None
+
+
+def warehouse_login_required(view):
+	@wraps(view)
+	def decorated_view(*args, **kwargs):
+		user = db.session.get(User, session.get('user_id')) if session.get('user_id') else None
+		if not user or not user.is_active:
+			return redirect(url_for('login'))
+		if not user.is_admin and not user.has_permission('warehouse'):
+			flash('ليس لديك صلاحية للدخول إلى نظام المخازن', 'danger')
+			return redirect(url_for('dashboard'))
+
+		g.current_user = user
+		g.warehouse_user = _warehouse_actor(user)
+		return view(*args, **kwargs)
+
+	return decorated_view
+
+
+def warehouse_admin_required(view):
+	@wraps(view)
+	def decorated_view(*args, **kwargs):
+		if not getattr(g, 'current_user', None) or not g.current_user.is_admin:
+			flash('هذه الصفحة متاحة لمدير المخازن فقط', 'danger')
+			return redirect(url_for('warehouse.dashboard'))
+		return view(*args, **kwargs)
+
+	return decorated_view
+
+
+def _warehouse_for_current_user(warehouse_id):
+	warehouse = Warehouse.query.get_or_404(warehouse_id)
+	user = g.current_user
+	if not user.is_admin and not WarehouseAccess.query.filter_by(
+		user_id=user.id,
+		warehouse_id=warehouse.id,
+	).first():
+		abort(404)
+	return warehouse
+
+
+def _warehouse_actor(user):
+	actor = WarehouseUser.query.filter_by(account_user_id=user.id).first()
+	if actor is None:
+		actor = WarehouseUser.query.filter_by(username=user.username).first()
+		if actor and actor.account_user_id is None:
+			actor.account_user_id = user.id
+	if actor is None:
+		actor = WarehouseUser(
+			username=f'account_{user.id}_{user.username}',
+			full_name=user.full_name or user.username,
+			is_admin=user.is_admin,
+			account_user_id=user.id,
+			password_hash=generate_password_hash(secrets.token_urlsafe(32)),
+		)
+		db.session.add(actor)
+		db.session.flush()
+	actor.full_name = user.full_name or user.username
+	actor.is_admin = user.is_admin
+	actor.is_active = user.is_active
+	return actor
+
+
+@warehouse_bp.route('/login', methods=['GET', 'POST'])
+def login():
+	return redirect(url_for('login'))
+
+
+@warehouse_bp.route('/setup', methods=['GET', 'POST'])
+def setup():
+	return redirect(url_for('login'))
+
+
+@warehouse_bp.route('/')
+@warehouse_login_required
+def dashboard():
+	query = Warehouse.query.filter_by(is_active=True)
+	if not g.current_user.is_admin:
+		query = query.join(WarehouseAccess).filter(WarehouseAccess.user_id == g.current_user.id)
+	warehouses = query.order_by(Warehouse.name).all()
+	warehouse_ids = [warehouse.id for warehouse in warehouses]
+	stock_rows = WarehouseStock.query.filter(WarehouseStock.warehouse_id.in_(warehouse_ids)).all() if warehouse_ids else []
+	low_stock = [
+		stock for stock in stock_rows
+		if stock.quantity <= max(stock.product.carton_quantity or 1, 1) * 5
+	]
+	low_stock.sort(key=lambda stock: stock.quantity / max(stock.product.carton_quantity or 1, 1))
+	return render_template(
+		'warehouse/dashboard.html',
+		user=g.warehouse_user,
+		warehouses=warehouses,
+		stock_product_count=len({stock.product_id for stock in stock_rows}),
+		total_units=sum(stock.quantity for stock in stock_rows),
+		low_stock=low_stock,
+		low_stock_count=len(low_stock),
+	)
+
+
+@warehouse_bp.route('/warehouses')
+@warehouse_login_required
+def warehouse_list():
+	query = Warehouse.query
+	if not g.current_user.is_admin:
+		query = query.join(WarehouseAccess).filter(WarehouseAccess.user_id == g.current_user.id)
+	warehouses = query.order_by(Warehouse.is_active.desc(), Warehouse.name).all()
+	return render_template('warehouse/warehouses.html', warehouses=warehouses)
+
+
+@warehouse_bp.route('/warehouses/new', methods=['GET', 'POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_create():
+	if request.method == 'POST':
+		name = request.form.get('name', '').strip()
+		location = request.form.get('location', '').strip()
+		notes = request.form.get('notes', '').strip()
+		if not name:
+			flash('اسم المخزن مطلوب', 'danger')
+		elif Warehouse.query.filter_by(name=name).first():
+			flash('يوجد مخزن بهذا الاسم بالفعل', 'danger')
+		else:
+			warehouse = Warehouse(name=name, location=location or None, notes=notes or None)
+			db.session.add(warehouse)
+			db.session.commit()
+			flash('تم إنشاء المخزن', 'success')
+			return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	return render_template('warehouse/warehouse_form.html', warehouse=None)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/edit', methods=['GET', 'POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_edit(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	if request.method == 'POST':
+		name = request.form.get('name', '').strip()
+		location = request.form.get('location', '').strip()
+		notes = request.form.get('notes', '').strip()
+		duplicate = Warehouse.query.filter(
+			Warehouse.name == name,
+			Warehouse.id != warehouse.id
+		).first()
+		if not name:
+			flash('اسم المخزن مطلوب', 'danger')
+		elif duplicate:
+			flash('يوجد مخزن آخر بهذا الاسم', 'danger')
+		else:
+			warehouse.name = name
+			warehouse.location = location or None
+			warehouse.notes = notes or None
+			db.session.commit()
+			flash('تم تحديث بيانات المخزن', 'success')
+			return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	return render_template('warehouse/warehouse_form.html', warehouse=warehouse)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>')
+@warehouse_login_required
+def warehouse_detail(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	import_result = None
+	report_id = request.args.get('import_id', '').strip()
+	if report_id.isdigit():
+		report = WarehouseImportReport.query.filter_by(
+			id=int(report_id),
+			warehouse_id=warehouse.id,
+			warehouse_user_id=g.warehouse_user.id,
+		).first()
+		if report:
+			import_result = {
+				'imported': report.imported_count,
+				'skipped_rows': json.loads(report.skipped_rows),
+				'filename': report.filename,
+			}
+	return _render_warehouse_detail(warehouse, import_result)
+
+
+def _render_warehouse_detail(warehouse, import_result=None):
+	stocks = WarehouseStock.query.filter_by(warehouse_id=warehouse.id).join(
+		WarehouseProduct
+	).order_by(WarehouseProduct.item_name).all()
+	recent_movements = WarehouseStockMovement.query.filter_by(
+		warehouse_id=warehouse.id
+	).order_by(WarehouseStockMovement.created_at.desc(), WarehouseStockMovement.id.desc()).limit(30).all()
+	products = WarehouseProduct.query.order_by(WarehouseProduct.item_name).all()
+	destination_query = Warehouse.query.filter(
+		Warehouse.id != warehouse.id,
+		Warehouse.is_active.is_(True),
+	)
+	if not g.current_user.is_admin:
+		destination_query = destination_query.join(WarehouseAccess).filter(
+			WarehouseAccess.user_id == g.current_user.id
+		)
+	destination_warehouses = destination_query.order_by(Warehouse.name).all()
+	transfers = WarehouseTransfer.query.filter(
+		db.or_(
+			WarehouseTransfer.from_warehouse_id == warehouse.id,
+			WarehouseTransfer.to_warehouse_id == warehouse.id,
+		)
+	).order_by(WarehouseTransfer.created_at.desc(), WarehouseTransfer.id.desc()).limit(30).all()
+	return render_template(
+		'warehouse/warehouse_detail.html',
+		warehouse=warehouse,
+		stocks=stocks,
+		products=products,
+		destination_warehouses=destination_warehouses,
+		transfer_history=transfers,
+		recent_movements=recent_movements,
+		import_result=import_result,
+	)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/import-template')
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_product_import_template(warehouse_id):
+	_warehouse_for_current_user(warehouse_id)
+	workbook = Workbook()
+	worksheet = workbook.active
+	worksheet.title = 'المنتجات'
+	worksheet.append(['رقم الكرتونة', 'اسم الصنف', 'كمية الكرتونة', 'رصيد اول المده', 'السعر'])
+	worksheet.freeze_panes = 'A2'
+	for column, width in {'A': 20, 'B': 32, 'C': 18, 'D': 18, 'E': 16}.items():
+		worksheet.column_dimensions[column].width = width
+	worksheet.column_dimensions['A'].number_format = '@'
+	output = BytesIO()
+	workbook.save(output)
+	output.seek(0)
+	return send_file(
+		output,
+		as_attachment=True,
+		download_name='warehouse_products_template.xlsx',
+		mimetype='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+	)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/import/preview', methods=['POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_product_import_preview(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	if not warehouse.is_active:
+		flash('لا يمكن استيراد منتجات إلى مخزن متوقف', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	file = request.files.get('workbook')
+	if not file or not file.filename:
+		flash('اختر ملف Excel أولًا', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+	if not file.filename.lower().endswith('.xlsx'):
+		flash('ارفع ملف Excel بصيغة .xlsx', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	try:
+		products, skipped_rows, missing_headers = _parse_warehouse_workbook(file)
+	except (InvalidFileException, BadZipFile, OSError, ValueError, TypeError):
+		flash('تعذر قراءة الملف. تأكد أنه ملف .xlsx سليم وغير محمي بكلمة مرور.', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	if missing_headers:
+		flash('الأعمدة المطلوبة غير موجودة: ' + '، '.join(missing_headers), 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	payload = {
+		'warehouse_id': warehouse.id,
+		'user_id': g.warehouse_user.id,
+		'products': products,
+		'skipped_rows': skipped_rows,
+		'filename': file.filename,
+	}
+	serializer = URLSafeTimedSerializer(current_app.config['SECRET_KEY'], salt='warehouse-excel-import-v1')
+	preview_token = serializer.dumps(payload)
+	return render_template(
+		'warehouse/import_preview.html',
+		warehouse=warehouse,
+		products=products,
+		skipped_rows=skipped_rows,
+		filename=file.filename,
+		preview_token=preview_token,
+	)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/import/confirm', methods=['POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_product_import_confirm(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	token = request.form.get('preview_token', '')
+	serializer = URLSafeTimedSerializer(current_app.config['SECRET_KEY'], salt='warehouse-excel-import-v1')
+	try:
+		payload = serializer.loads(token, max_age=900)
+	except (BadSignature, SignatureExpired):
+		flash('انتهت صلاحية المعاينة. ارفع الملف مرة أخرى.', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	if payload.get('warehouse_id') != warehouse.id or payload.get('user_id') != g.warehouse_user.id:
+		flash('المعاينة لا تخص هذا المخزن أو المستخدم', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+	if not warehouse.is_active:
+		flash('لا يمكن استيراد منتجات إلى مخزن متوقف', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	imported = 0
+	skipped_rows = list(payload.get('skipped_rows', []))
+	existing_codes = set()
+	for row in payload.get('products', []):
+		carton_number = row['carton_number']
+		if carton_number in existing_codes or WarehouseProduct.query.filter_by(carton_number=carton_number).first():
+			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة أصبح موجودًا قبل التأكيد'})
+			existing_codes.add(carton_number)
+			continue
+
+		try:
+			with db.session.begin_nested():
+				product = WarehouseProduct(
+					carton_number=carton_number,
+					item_name=row['item_name'],
+					carton_quantity=row['carton_quantity'],
+					unit_price=row['unit_price'],
+				)
+				db.session.add(product)
+				db.session.flush()
+				db.session.add(WarehouseStock(
+					warehouse_id=warehouse.id,
+					product_id=product.id,
+					quantity=row['opening_quantity'],
+				))
+				db.session.add(WarehouseStockMovement(
+					warehouse_id=warehouse.id,
+					product_id=product.id,
+					warehouse_user_id=g.warehouse_user.id,
+					quantity_delta=row['opening_quantity'],
+					movement_type='excel_import',
+					note=f"استيراد Excel - صف {row['row']}",
+					reference_type='excel_import',
+				))
+				db.session.flush()
+		except IntegrityError:
+			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة مسجل بالفعل'})
+			existing_codes.add(carton_number)
+		else:
+			imported += 1
+			existing_codes.add(carton_number)
+
+	report = WarehouseImportReport(
+		warehouse_id=warehouse.id,
+		warehouse_user_id=g.warehouse_user.id,
+		filename=payload.get('filename', '')[:255],
+		imported_count=imported,
+		skipped_rows=json.dumps(sorted(skipped_rows, key=lambda row: row['row']), ensure_ascii=False),
+	)
+	db.session.add(report)
+	try:
+		db.session.commit()
+	except SQLAlchemyError:
+		db.session.rollback()
+		flash('تعذر حفظ نتائج الاستيراد. لم يتم اعتماد العملية.', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+	return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id, import_id=report.id))
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/add', methods=['GET', 'POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_product_add(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	products = WarehouseProduct.query.order_by(WarehouseProduct.item_name).all()
+	if not warehouse.is_active:
+		flash('لا يمكن إضافة منتجات إلى مخزن متوقف', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	if request.method == 'POST':
+		product_id = request.form.get('product_id', '').strip()
+		try:
+			opening_quantity = float(request.form.get('opening_quantity', '0') or 0)
+		except (TypeError, ValueError):
+			opening_quantity = -1
+
+		if opening_quantity < 0:
+			flash('رصيد البداية يجب أن يكون صفرًا أو أكثر', 'danger')
+		elif product_id:
+			product = db.session.get(WarehouseProduct, int(product_id)) if product_id.isdigit() else None
+			if not product:
+				flash('الصنف المحدد غير موجود', 'danger')
+			elif WarehouseStock.query.filter_by(warehouse_id=warehouse.id, product_id=product.id).first():
+				flash('هذا الصنف موجود بالفعل في المخزن', 'danger')
+			else:
+				_create_warehouse_stock(warehouse, product, opening_quantity, g.warehouse_user, 'رصيد بداية')
+				flash('تم إضافة الصنف إلى المخزن', 'success')
+				return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+		else:
+			carton_number = request.form.get('carton_number', '').strip()
+			item_name = request.form.get('item_name', '').strip()
+			try:
+				carton_quantity = int(request.form.get('carton_quantity', '0') or 0)
+				unit_price = float(request.form.get('unit_price', '0') or 0)
+			except (TypeError, ValueError):
+				carton_quantity = 0
+				unit_price = -1
+
+			if not carton_number or not item_name:
+				flash('رقم الكرتونة واسم الصنف مطلوبان', 'danger')
+			elif carton_quantity <= 0:
+				flash('كمية الكرتونة يجب أن تكون أكبر من صفر', 'danger')
+			elif unit_price < 0:
+				flash('السعر يجب أن يكون صفرًا أو أكثر', 'danger')
+			elif WarehouseProduct.query.filter_by(carton_number=carton_number).first():
+				flash('رقم الكرتونة مسجل بالفعل. استخدم اختيار الصنف الموجود لإضافته لهذا المخزن', 'danger')
+			else:
+				product = WarehouseProduct(
+					carton_number=carton_number,
+					item_name=item_name,
+					carton_quantity=carton_quantity,
+					unit_price=unit_price,
+				)
+				db.session.add(product)
+				db.session.flush()
+				_create_warehouse_stock(warehouse, product, opening_quantity, g.warehouse_user, 'رصيد بداية')
+				db.session.commit()
+				flash('تم إنشاء الصنف وإضافته إلى المخزن', 'success')
+				return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	return render_template('warehouse/product_form.html', warehouse=warehouse, products=products)
+
+
+@warehouse_bp.route('/api/products')
+@warehouse_login_required
+def warehouse_product_search():
+	query = request.args.get('q', '').strip()
+	if not query:
+		return jsonify([])
+	products = WarehouseProduct.query.filter(
+		WarehouseProduct.item_name.like(f'%{query}%')
+		| WarehouseProduct.carton_number.like(f'%{query}%')
+	).order_by(WarehouseProduct.item_name).limit(15).all()
+	return jsonify([{
+		'id': product.id,
+		'carton_number': product.carton_number,
+		'item_name': product.item_name,
+		'carton_quantity': product.carton_quantity,
+		'unit_price': product.unit_price,
+	} for product in products])
+
+
+def _next_transfer_number():
+	last = WarehouseTransfer.query.order_by(WarehouseTransfer.id.desc()).first()
+	number = (last.id + 1) if last else 1
+	return f'TRF-{number:06d}'
+
+
+@warehouse_bp.route('/warehouses/<int:source_warehouse_id>/transfer', methods=['POST'])
+@warehouse_login_required
+def warehouse_transfer_create(source_warehouse_id):
+	source = _warehouse_for_current_user(source_warehouse_id)
+	if not source.is_active:
+		flash('لا يمكن الترحيل من مخزن متوقف', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+
+	raw_destination_id = request.form.get('destination_warehouse_id', '').strip()
+	if not raw_destination_id.isdigit():
+		flash('اختر مخزن الوجهة', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+	destination = Warehouse.query.filter_by(id=int(raw_destination_id)).first()
+	if not destination or not destination.is_active:
+		flash('مخزن الوجهة غير متاح', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+	if not g.current_user.is_admin and not WarehouseAccess.query.filter_by(
+		user_id=g.current_user.id,
+		warehouse_id=destination.id,
+	).first():
+		flash('ليس لديك صلاحية الترحيل إلى هذا المخزن', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+	if destination.id == source.id:
+		flash('لا يمكن الترحيل إلى نفس المخزن', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+
+	transfer_items = []
+	for key in request.form:
+		if not key.startswith('product_id_'):
+			continue
+		index = key.rsplit('_', 1)[1]
+		raw_product_id = request.form.get(key, '').strip()
+		raw_quantity = request.form.get(f'quantity_{index}', '').strip()
+		try:
+			quantity = float(raw_quantity or 0)
+			product_id = int(raw_product_id)
+		except (TypeError, ValueError):
+			continue
+		if quantity <= 0:
+			continue
+		source_stock = WarehouseStock.query.filter_by(
+			warehouse_id=source.id,
+			product_id=product_id,
+		).first()
+		if not source_stock:
+			flash('أحد الأصناف غير موجود في مخزن المصدر', 'danger')
+			return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+		if source_stock.quantity < quantity:
+			flash(f'كمية الرصيد غير كافية للصنف: {source_stock.product.item_name}', 'danger')
+			return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+		transfer_items.append((source_stock, quantity))
+
+	if not transfer_items:
+		flash('أدخل كمية لصنف واحد على الأقل', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+
+	transfer = WarehouseTransfer(
+		transfer_number=_next_transfer_number(),
+		from_warehouse_id=source.id,
+		to_warehouse_id=destination.id,
+		warehouse_user_id=g.warehouse_user.id,
+		note=request.form.get('note', '').strip() or None,
+	)
+	db.session.add(transfer)
+	db.session.flush()
+
+	for source_stock, quantity in transfer_items:
+		destination_stock = WarehouseStock.query.filter_by(
+			warehouse_id=destination.id,
+			product_id=source_stock.product_id,
+		).first()
+		if destination_stock is None:
+			destination_stock = WarehouseStock(
+				warehouse_id=destination.id,
+				product_id=source_stock.product_id,
+				quantity=0,
+			)
+			db.session.add(destination_stock)
+			db.session.flush()
+
+		source_stock.quantity -= quantity
+		destination_stock.quantity += quantity
+		db.session.add(WarehouseTransferLine(
+			transfer_id=transfer.id,
+			product_id=source_stock.product_id,
+			quantity=quantity,
+		))
+		note = f'ترحيل {transfer.transfer_number} من {source.name} إلى {destination.name}'
+		db.session.add(WarehouseStockMovement(
+			warehouse_id=source.id,
+			product_id=source_stock.product_id,
+			warehouse_user_id=g.warehouse_user.id,
+			quantity_delta=-quantity,
+			movement_type='warehouse_transfer_out',
+			note=note,
+			reference_type='warehouse_transfer',
+			reference_id=transfer.id,
+		))
+		db.session.add(WarehouseStockMovement(
+			warehouse_id=destination.id,
+			product_id=source_stock.product_id,
+			warehouse_user_id=g.warehouse_user.id,
+			quantity_delta=quantity,
+			movement_type='warehouse_transfer_in',
+			note=note,
+			reference_type='warehouse_transfer',
+			reference_id=transfer.id,
+		))
+
+	try:
+		db.session.commit()
+	except SQLAlchemyError:
+		db.session.rollback()
+		flash('تعذر تنفيذ الترحيل. لم يتم تغيير أرصدة المخازن.', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+
+	flash(f'تم الترحيل بنجاح برقم {transfer.transfer_number}', 'success')
+	return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/<int:stock_id>/adjust', methods=['POST'])
+@warehouse_login_required
+def warehouse_stock_adjust(warehouse_id, stock_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	stock = WarehouseStock.query.filter_by(id=stock_id, warehouse_id=warehouse.id).first_or_404()
+	if not warehouse.is_active:
+		flash('لا يمكن تعديل رصيد مخزن متوقف', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+	try:
+		quantity = float(request.form.get('quantity', '0') or 0)
+	except (TypeError, ValueError):
+		quantity = 0
+	direction = request.form.get('direction', '')
+	note = request.form.get('note', '').strip()
+	if quantity <= 0 or direction not in ('add', 'remove') or not note:
+		flash('أدخل كمية صحيحة وسبب التسوية', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	delta = quantity if direction == 'add' else -quantity
+	if stock.quantity + delta < 0:
+		flash('لا يمكن أن يصبح رصيد الصنف بالسالب', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	stock.quantity += delta
+	db.session.add(WarehouseStockMovement(
+		warehouse_id=warehouse.id,
+		product_id=stock.product_id,
+		warehouse_user_id=g.warehouse_user.id,
+		quantity_delta=delta,
+		movement_type='adjustment',
+		note=note,
+	))
+	db.session.commit()
+	flash('تم تحديث الرصيد وتسجيل الحركة', 'success')
+	return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/<int:stock_id>/edit', methods=['GET', 'POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_product_edit(warehouse_id, stock_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	stock = WarehouseStock.query.filter_by(id=stock_id, warehouse_id=warehouse.id).first_or_404()
+	product = stock.product
+	if request.method == 'POST':
+		carton_number = request.form.get('carton_number', '').strip()
+		item_name = request.form.get('item_name', '').strip()
+		try:
+			carton_quantity = int(request.form.get('carton_quantity', '0') or 0)
+			unit_price = float(request.form.get('unit_price', '0') or 0)
+		except (TypeError, ValueError):
+			carton_quantity = 0
+			unit_price = -1
+		duplicate = WarehouseProduct.query.filter(
+			WarehouseProduct.carton_number == carton_number,
+			WarehouseProduct.id != product.id,
+		).first()
+		if not carton_number or not item_name:
+			flash('رقم الكرتونة واسم الصنف مطلوبان', 'danger')
+		elif duplicate:
+			flash('رقم الكرتونة مستخدم لصنف آخر', 'danger')
+		elif carton_quantity <= 0:
+			flash('كمية الكرتونة يجب أن تكون أكبر من صفر', 'danger')
+		elif unit_price < 0:
+			flash('السعر يجب أن يكون صفرًا أو أكثر', 'danger')
+		else:
+			product.carton_number = carton_number
+			product.item_name = item_name
+			product.carton_quantity = carton_quantity
+			product.unit_price = unit_price
+			db.session.commit()
+			flash('تم تحديث بيانات الصنف دون تغيير أرصدته', 'success')
+			return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	return render_template('warehouse/product_edit.html', warehouse=warehouse, product=product)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/sales')
+@warehouse_login_required
+def warehouse_daily_sales(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	selected_date_text = request.args.get('date', '').strip()
+	try:
+		if selected_date_text:
+			selected_date = datetime.strptime(selected_date_text, '%Y-%m-%d').date()
+		else:
+			selected_date = (datetime.utcnow() + timedelta(hours=2)).date()
+	except ValueError:
+		selected_date = (datetime.utcnow() + timedelta(hours=2)).date()
+
+	all_lines = WarehouseSalesLine.query.filter_by(warehouse_id=warehouse.id).all()
+	lines = [
+		line for line in all_lines
+		if (line.invoice.date + timedelta(hours=2)).date() == selected_date
+	]
+	lines.sort(key=lambda line: (line.invoice.date, line.id), reverse=True)
+	return render_template(
+		'warehouse/daily_sales.html',
+		warehouse=warehouse,
+		selected_date=selected_date,
+		lines=lines,
+	)
+
+
+@warehouse_bp.route('/sales-lines/<int:sales_line_id>/confirm-deduct', methods=['POST'])
+@warehouse_login_required
+def warehouse_confirm_sales_deduction(sales_line_id):
+	sales_line = WarehouseSalesLine.query.get_or_404(sales_line_id)
+	_warehouse_for_current_user(sales_line.warehouse_id)
+	if sales_line.warehouse_id != int(request.form.get('warehouse_id', 0) or 0):
+		flash('بيانات الخصم لا تطابق المخزن المحدد', 'danger')
+		return redirect(url_for('warehouse.warehouse_daily_sales', warehouse_id=sales_line.warehouse_id))
+
+	error = confirm_sales_deduction(sales_line, g.warehouse_user)
+	if error:
+		flash(error, 'danger')
+	else:
+		try:
+			db.session.commit()
+		except SQLAlchemyError:
+			db.session.rollback()
+			flash('تعذر تأكيد خصم الصنف', 'danger')
+			return redirect(url_for('warehouse.warehouse_daily_sales', warehouse_id=sales_line.warehouse_id))
+		flash('تم الخصم بنجاح', 'success')
+	return redirect(url_for('warehouse.warehouse_daily_sales', warehouse_id=sales_line.warehouse_id))
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/archive', methods=['POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_archive(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	if warehouse.is_active and any(stock.quantity > 0 for stock in warehouse.stocks):
+		flash('لا يمكن إيقاف مخزن يحتوي على أرصدة. انقل أو سوِّ الأرصدة أولًا.', 'danger')
+	else:
+		warehouse.is_active = not warehouse.is_active
+		db.session.commit()
+		flash('تم تحديث حالة المخزن', 'success')
+	return redirect(url_for('warehouse.warehouse_list'))
+
+
+def _create_warehouse_stock(warehouse, product, opening_quantity, user, note):
+	stock = WarehouseStock(
+		warehouse_id=warehouse.id,
+		product_id=product.id,
+		quantity=opening_quantity,
+	)
+	db.session.add(stock)
+	if opening_quantity > 0:
+		db.session.add(WarehouseStockMovement(
+			warehouse_id=warehouse.id,
+			product_id=product.id,
+			warehouse_user_id=user.id,
+			quantity_delta=opening_quantity,
+			movement_type='opening',
+			note=note,
+		))
+	db.session.commit()
+
+
+@warehouse_bp.route('/users', methods=['GET', 'POST'])
+@warehouse_login_required
+def users():
+	return redirect(url_for('employees_list'))
+
+
+@warehouse_bp.route('/logout')
+def logout():
+	session.clear()
+	flash('تم تسجيل الخروج بنجاح', 'info')
+	return redirect(url_for('login'))

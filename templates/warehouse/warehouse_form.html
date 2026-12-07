@@ -1,0 +1,14 @@
+{% extends "warehouse/base.html" %}
+{% block title %}{{ 'تعديل مخزن' if warehouse else 'إنشاء مخزن' }}{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_list') }}">رجوع للمخازن</a>{% endblock %}
+{% block content %}
+<section class="access-panel">
+    <h1>{{ 'تعديل بيانات المخزن' if warehouse else 'إنشاء مخزن جديد' }}</h1>
+    <form method="POST" class="access-form">
+        <label>اسم المخزن<input type="text" name="name" maxlength="160" value="{{ warehouse.name if warehouse else '' }}" required autofocus></label>
+        <label>الموقع<input type="text" name="location" maxlength="240" value="{{ warehouse.location if warehouse else '' }}"></label>
+        <label>ملاحظات<textarea name="notes" rows="3">{{ warehouse.notes if warehouse else '' }}</textarea></label>
+        <button type="submit" class="access-button">{{ 'حفظ التعديلات' if warehouse else 'إنشاء المخزن' }}</button>
+    </form>
+</section>
+{% endblock %}

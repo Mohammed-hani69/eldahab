@@ -91,6 +91,27 @@
                     {% endfor %}
                 </div>
             </div>
+            <div class="data-card" style="margin-top:16px;">
+                <div class="data-card-header">
+                    <h3><i class="fas fa-warehouse" style="margin-left:6px;color:var(--gold);"></i> المخازن المسموح بها</h3>
+                </div>
+                <div class="data-card-body">
+                    {% if warehouses %}
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                        {% for warehouse in warehouses %}
+                        <label class="perm-check" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid #e2e8f0;border-radius:var(--radius-xs);cursor:pointer;font-size:0.82rem;">
+                            <input type="checkbox" name="warehouse_ids" value="{{ warehouse.id }}" style="accent-color:var(--gold);width:15px;height:15px;"
+                                {{ 'checked' if warehouse.id in warehouse_access_ids }}>
+                            <span>{{ warehouse.name }}{% if not warehouse.is_active %} (متوقف){% endif %}</span>
+                        </label>
+                        {% endfor %}
+                    </div>
+                    {% else %}
+                    <p style="margin:0;color:var(--text-muted);font-size:0.82rem;">لا توجد مخازن متاحة لتعيينها.</p>
+                    {% endif %}
+                    <p style="margin:12px 0 0;color:var(--text-muted);font-size:0.78rem;">يجب تفعيل صلاحية «نظام المخازن» من صلاحيات الصفحات حتى يتمكن الموظف من الدخول.</p>
+                </div>
+            </div>
             {% else %}
             <div class="data-card">
                 <div class="data-card-body" style="text-align:center;padding:60px 20px;">

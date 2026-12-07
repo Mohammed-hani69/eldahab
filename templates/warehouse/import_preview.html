@@ -1,0 +1,60 @@
+{% extends "warehouse/base.html" %}
+{% block title %}معاينة استيراد المنتجات{% endblock %}
+{% block page_class %}warehouse-wide{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">إلغاء والعودة للمخزن</a>{% endblock %}
+{% block content %}
+<section class="access-panel">
+    <div class="access-toolbar">
+        <div>
+            <h1 style="margin:0 0 4px;">معاينة استيراد المنتجات</h1>
+            <span class="access-note">{{ filename }} · {{ warehouse.name }}</span>
+        </div>
+        <span class="warehouse-card-count">المعاينة لا تحفظ أي بيانات</span>
+    </div>
+    <div class="import-summary">
+        <div><strong>{{ products|length }}</strong><span>صف صالح للإضافة</span></div>
+        <div><strong>{{ skipped_rows|length }}</strong><span>صف سيتم تخطيه</span></div>
+    </div>
+    {% if products %}
+    <div class="warehouse-list-heading"><h2>الصفوف الصالحة</h2><span class="warehouse-card-count">السعر للقطعة والرصيد بالقطع</span></div>
+    <div class="access-table-wrap import-report-wrap">
+        <table class="access-table">
+            <thead><tr><th>صف Excel</th><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>رصيد أول المدة بالقطع</th><th>سعر القطعة</th></tr></thead>
+            <tbody>
+                {% for product in products %}
+                <tr>
+                    <td>{{ product.row }}</td><td>{{ product.carton_number }}</td><td>{{ product.item_name }}</td>
+                    <td>{{ product.carton_quantity }}</td><td>{{ "{:,.2f}".format(product.opening_quantity) }}</td>
+                    <td>{{ "{:,.2f}".format(product.unit_price) }} ج.م</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    {% if skipped_rows %}
+    <div class="warehouse-list-heading"><h2>صفوف لن تُرفع</h2></div>
+    <div class="access-table-wrap import-report-wrap">
+        <table class="access-table">
+            <thead><tr><th>رقم الصف في Excel</th><th>سبب التخطي</th></tr></thead>
+            <tbody>
+                {% for row in skipped_rows %}
+                <tr><td>{{ row.row }}</td><td>{{ row.reason }}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+    <div class="import-preview-actions">
+        {% if products %}
+        <form method="POST" action="{{ url_for('warehouse.warehouse_product_import_confirm', warehouse_id=warehouse.id) }}">
+            <input type="hidden" name="preview_token" value="{{ preview_token }}">
+            <button type="submit" class="access-button"><i class="fa-solid fa-check"></i> تأكيد إضافة {{ products|length }} صنف</button>
+        </form>
+        {% else %}
+        <p class="access-note">لا توجد صفوف صالحة للإضافة.</p>
+        {% endif %}
+        <a class="access-cancel-link" href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">إلغاء</a>
+    </div>
+</section>
+{% endblock %}

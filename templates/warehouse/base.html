@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}نظام المخازن{% endblock %} - El Dahab Trading</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', filename='logo.png') }}">
+    <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css" rel="stylesheet">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/system-access.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    <style>
+        h1 .fa, h1 .fas, h1 .fa-solid { color: var(--gold); }
+        .warehouse-content-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            min-height: 48px;
+            margin-bottom: 16px;
+        }
+        .warehouse-content-header .brand-mark {
+            justify-content: flex-start;
+            margin: 0;
+            font-size: 0.78rem;
+        }
+        .warehouse-content-header .brand-mark b { color: var(--gold); }
+        .warehouse-content-header > a:last-child:not(.brand-mark) {
+            color: var(--navy);
+            font-size: 0.84rem;
+            font-weight: 600;
+            text-decoration: none;
+        }
+        .sidebar .nav-link.active .fa { color: var(--gold); }
+        .mobile-topbar {
+            display: none;
+            position: fixed;
+            top: 0;
+            right: 0;
+            left: 0;
+            height: 56px;
+            background: var(--navy-dark);
+            z-index: 200;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 16px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.15);
+        }
+        .mobile-topbar .logo-area { display: flex; align-items: center; gap: 10px; }
+        .mobile-topbar .logo-area img { width: 34px; height: 34px; border-radius: 8px; border: 1.5px solid rgba(207,163,64,0.3); }
+        .mobile-topbar .logo-area span { font-size: 0.85rem; font-weight: 700; color: var(--gold); }
+        .hamburger {
+            width: 40px;
+            height: 40px;
+            border: none;
+            border-radius: 8px;
+            background: rgba(255,255,255,0.08);
+            color: #fff;
+            font-size: 1.1rem;
+            cursor: pointer;
+        }
+        .sidebar-overlay { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 299; }
+        .sidebar-overlay.show { display: block; }
+        .warehouse-user-label { padding: 10px 16px; color: rgba(255,255,255,0.6); font-size: 0.78rem; }
+        .warehouse-application .app-layout { width: 100%; overflow-x: clip; }
+        @media (max-width: 900px) {
+            .warehouse-application { overflow-x: hidden; }
+            .mobile-topbar { display: flex; }
+            .sidebar { position: fixed; top: 0; right: -290px; width: 280px; height: 100vh; z-index: 300; transition: right 0.3s cubic-bezier(0.4,0,0.2,1); transform: none; }
+            .sidebar.open { right: 0; }
+            .main-content { margin-right: 0; margin-top: 56px; }
+            .content-area { padding: 16px 12px; }
+            .warehouse-content-header { margin-bottom: 10px; }
+        }
+    </style>
+</head>
+<body class="warehouse-application">
+    {% set warehouse_user = g.get('warehouse_user') %}
+    {% if warehouse_user %}
+    <div class="mobile-topbar">
+        <button class="hamburger" type="button" onclick="toggleWarehouseSidebar()" aria-label="فتح القائمة"><i class="fas fa-bars"></i></button>
+        <div class="logo-area"><img src="{{ url_for('static', filename='logo.png') }}" alt=""><span>المخازن</span></div>
+        <a href="{{ url_for('warehouse.dashboard') }}" style="color:rgba(255,255,255,0.75);"><i class="fas fa-home"></i></a>
+    </div>
+    <div class="sidebar-overlay" onclick="toggleWarehouseSidebar()"></div>
+    <div class="app-layout">
+        <nav class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <img src="{{ url_for('static', filename='logo.png') }}" alt="">
+                <h2>El Dahab Trading</h2>
+            </div>
+            <div class="sidebar-nav">
+                <div class="nav-section">نظام المخازن</div>
+                <a href="{{ url_for('warehouse.dashboard') }}" class="nav-link {% if request.endpoint == 'warehouse.dashboard' %}active{% endif %}">
+                    <span class="icon"><i class="fas fa-chart-pie"></i></span> لوحة المخازن
+                </a>
+                <a href="{{ url_for('warehouse.warehouse_list') }}" class="nav-link {% if request.endpoint.startswith('warehouse.warehouse_') and request.endpoint != 'warehouse.warehouse_daily_sales' %}active{% endif %}">
+                    <span class="icon"><i class="fas fa-warehouse"></i></span> المخازن والمنتجات
+                </a>
+                <div class="nav-section"><i class="fas fa-user-circle"></i> {{ warehouse_user.full_name or warehouse_user.username }}</div>
+                <a href="{{ url_for('warehouse.logout') }}" class="nav-link">
+                    <span class="icon"><i class="fas fa-sign-out-alt"></i></span> تسجيل الخروج
+                </a>
+            </div>
+        </nav>
+        <main class="main-content">
+            <div class="content-area">
+    {% else %}
+    <main class="access-page {% block page_class %}{% endblock %}">
+    {% endif %}
+        <header class="{% if warehouse_user %}warehouse-content-header{% else %}access-header{% endif %}">
+            <a class="brand-mark" href="{{ url_for('warehouse.dashboard') if warehouse_user else url_for('systems') }}">
+                <img src="{{ url_for('static', filename='logo.png') }}" alt="">
+                <span>EL DAHAB <b>WAREHOUSE</b></span>
+            </a>
+            {% block header_action %}{% endblock %}
+        </header>
+        {% with messages = get_flashed_messages(with_categories=true) %}
+        {% if messages %}
+            {% for category, message in messages %}
+                {% if warehouse_user %}
+                <div class="alert alert-{{ category }}"><i class="fas {% if category == 'success' %}fa-check-circle{% else %}fa-exclamation-circle{% endif %}"></i> {{ message }}</div>
+                {% else %}
+                <div class="access-alert {{ category }}">{{ message }}</div>
+                {% endif %}
+            {% endfor %}
+        {% endif %}
+        {% endwith %}
+        {% block content %}{% endblock %}
+    {% if warehouse_user %}
+            </div>
+        </main>
+    </div>
+    {% else %}
+    </main>
+    {% endif %}
+    <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+    <script>
+    function toggleWarehouseSidebar() {
+        document.getElementById('sidebar').classList.toggle('open');
+        document.querySelector('.sidebar-overlay').classList.toggle('show');
+    }
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

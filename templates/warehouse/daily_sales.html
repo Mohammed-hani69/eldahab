@@ -1,0 +1,64 @@
+{% extends "warehouse/base.html" %}
+{% block title %}مبيعات اليوم{% endblock %}
+{% block page_class %}warehouse-wide{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">عودة للمخزن</a>{% endblock %}
+{% block content %}
+<section class="access-panel">
+    <div class="access-toolbar">
+        <div>
+            <h1 style="margin:0 0 4px;"><i class="fa-solid fa-receipt"></i> مبيعات المخزن</h1>
+            <span class="access-note">{{ warehouse.name }}</span>
+        </div>
+        <form method="GET" class="daily-sales-filter">
+            <label for="salesDate">التاريخ</label>
+            <input id="salesDate" type="date" name="date" value="{{ selected_date.strftime('%Y-%m-%d') }}">
+            <button type="submit" class="access-button small"><i class="fa-solid fa-filter"></i> عرض</button>
+        </form>
+    </div>
+
+    <div class="warehouse-list-heading">
+        <h2>بنود البيع المؤجرة للمخزن</h2>
+        <span class="warehouse-card-count">{{ lines|length }} بند</span>
+    </div>
+    <div class="access-table-wrap daily-sales-table-wrap">
+        <table class="access-table daily-sales-table">
+            <thead>
+                <tr>
+                    <th>الوقت</th>
+                    <th>رقم الفاتورة</th>
+                    <th>العميل</th>
+                    <th>المنتج</th>
+                    <th>رقم الكرتونة</th>
+                    <th>الكمية بالقطع</th>
+                    <th>الحالة</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for line in lines %}
+                <tr>
+                    <td>{{ line.invoice.date.strftime('%H:%M') }}</td>
+                    <td><a class="daily-invoice-link" href="{{ url_for('invoice_view', invoice_id=line.invoice_id) }}">{{ line.invoice.invoice_number }}</a></td>
+                    <td>{{ line.invoice.customer.name }}</td>
+                    <td>{{ line.product.item_name }}</td>
+                    <td>{{ line.product.carton_number }}</td>
+                    <td class="stock-quantity">{{ "{:,.2f}".format(line.quantity) }}</td>
+                    <td>
+                        {% if line.deducted %}
+                        <span class="deduction-status deducted"><i class="fa-solid fa-circle-check"></i> تم الخصم</span>
+                        <small class="deduction-meta">{{ line.deducted_at.strftime('%Y-%m-%d %H:%M') if line.deducted_at else '' }}</small>
+                        {% else %}
+                        <form method="POST" action="{{ url_for('warehouse.warehouse_confirm_sales_deduction', sales_line_id=line.id) }}" class="deduction-confirm-form" onsubmit="return confirm('تأكيد خصم كمية هذا الصنف من المخزن؟');">
+                            <input type="hidden" name="warehouse_id" value="{{ warehouse.id }}">
+                            <button type="submit" class="access-button small deduction-button"><i class="fa-solid fa-minus"></i> تأكيد الخصم</button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr><td colspan="7" class="table-empty">لا توجد مبيعات مربوطة بهذا المخزن في التاريخ المحدد</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}

@@ -1,0 +1,85 @@
+{% extends "warehouse/base.html" %}
+{% block title %}الرئيسية{% endblock %}
+{% block page_class %}warehouse-wide{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.logout') }}">تسجيل الخروج</a>{% endblock %}
+{% block content %}
+<header class="warehouse-dashboard-heading">
+    <div>
+        <h1>لوحة المخازن</h1>
+        <p>{{ user.full_name or user.username }} · ملخص الأرصدة والتنبيهات</p>
+    </div>
+    <nav class="warehouse-dashboard-shortcuts" aria-label="اختصارات المخازن">
+        <a href="{{ url_for('warehouse.warehouse_list') }}"><i class="fa-solid fa-list"></i> المخازن والمنتجات</a>
+        {% if user.is_admin %}<a class="primary" href="{{ url_for('warehouse.warehouse_create') }}"><i class="fa-solid fa-plus"></i> إنشاء مخزن</a>{% endif %}
+        <a href="#low-stock"><i class="fa-solid fa-triangle-exclamation"></i> تنبيهات المخزون</a>
+    </nav>
+</header>
+
+<section class="warehouse-dashboard-metrics" aria-label="ملخص المخزون">
+    <article class="warehouse-metric metric-green"><span>المخازن النشطة</span><strong>{{ warehouses|length }}</strong><i class="fa-solid fa-warehouse"></i></article>
+    <article class="warehouse-metric metric-blue"><span>الأصناف المسجلة</span><strong>{{ stock_product_count }}</strong><i class="fa-solid fa-boxes-stacked"></i></article>
+    <article class="warehouse-metric metric-amber"><span>إجمالي الرصيد بالقطع</span><strong>{{ "{:,.0f}".format(total_units) }}</strong><i class="fa-solid fa-cubes-stacked"></i></article>
+    <article class="warehouse-metric {{ 'metric-red' if low_stock_count else 'metric-green' }}"><span>تنبيهات انخفاض المخزون</span><strong>{{ low_stock_count }}</strong><i class="fa-solid fa-triangle-exclamation"></i></article>
+</section>
+
+<section class="access-panel dashboard-low-stock" id="low-stock">
+    <div class="warehouse-list-heading">
+        <div><h2><i class="fa-solid fa-triangle-exclamation"></i> تنبيهات انخفاض المخزون</h2><p>يظهر الصنف هنا عند وصول رصيده إلى 5 كراتين أو أقل، أو 5 قطع للأصناف التي تباع بالقطعة.</p></div>
+        <span class="warehouse-card-count">{{ low_stock_count }} صنف</span>
+    </div>
+    {% if low_stock %}
+    <div class="access-table-wrap dashboard-low-stock-table">
+        <table class="access-table">
+            <thead><tr><th>الصنف</th><th>المخزن</th><th>الرصيد</th><th>حد التنبيه</th><th></th></tr></thead>
+            <tbody>
+                {% for stock in low_stock %}
+                <tr>
+                    <td><strong>{{ stock.product.item_name }}</strong><small class="dashboard-product-code">{{ stock.product.carton_number }}</small></td>
+                    <td>{{ stock.warehouse.name }}</td>
+                    <td class="dashboard-stock-low">{{ "{:,.2f}".format(stock.quantity) }} قطعة{% if stock.product.carton_quantity > 1 %}<small>{{ "{:,.2f}".format(stock.quantity / stock.product.carton_quantity) }} كرتونة</small>{% endif %}</td>
+                    <td>{{ stock.product.carton_quantity * 5 if stock.product.carton_quantity > 1 else 5 }} قطعة</td>
+                    <td><a class="dashboard-open-stock" href="{{ url_for('warehouse.warehouse_detail', warehouse_id=stock.warehouse_id) }}">فتح المخزن <i class="fa-solid fa-arrow-left"></i></a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+    <div class="dashboard-no-alerts"><i class="fa-solid fa-circle-check"></i><span>لا توجد أصناف عند حد التنبيه حاليًا.</span></div>
+    {% endif %}
+</section>
+
+<section class="warehouse-dashboard-warehouses">
+    <div class="warehouse-list-heading">
+        <div><h2>المخازن النشطة</h2><p>اختر مخزنًا لمراجعة رصيده وإجراء العمليات عليه.</p></div>
+    </div>
+    {% if warehouses %}
+    <div class="warehouse-card-list">
+        {% for warehouse in warehouses %}
+        <article class="warehouse-card-new">
+            <div class="warehouse-card-new-accent"></div>
+            <a class="warehouse-card-new-main" href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">
+                <span class="warehouse-card-new-icon"><i class="fa-solid fa-warehouse"></i></span>
+                <span class="warehouse-card-new-info">
+                    <span class="warehouse-card-new-status active">نشط</span>
+                    <strong>{{ warehouse.name }}</strong>
+                    <small><i class="fa-solid fa-location-dot"></i> {{ warehouse.location or 'بدون موقع محدد' }}</small>
+                </span>
+                <span class="warehouse-card-new-count"><strong>{{ warehouse.stocks|length }}</strong><small>صنف</small></span>
+            </a>
+            <div class="warehouse-card-new-actions">
+                <a class="warehouse-card-new-sales" href="{{ url_for('warehouse.warehouse_daily_sales', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-receipt"></i><span>مبيعات اليوم</span></a>
+                <a class="warehouse-card-new-sales" href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-box-open"></i><span>فتح المخزون</span></a>
+            </div>
+        </article>
+        {% endfor %}
+    </div>
+    {% else %}
+    <div class="warehouse-empty">
+        <i class="fa-solid fa-warehouse"></i>
+        <p>لا توجد مخازن نشطة متاحة لحسابك</p>
+        {% if user.is_admin %}<a href="{{ url_for('warehouse.warehouse_create') }}">إنشاء أول مخزن</a>{% endif %}
+    </div>
+    {% endif %}
+</section>
+{% endblock %}

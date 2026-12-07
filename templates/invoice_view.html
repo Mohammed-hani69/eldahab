@@ -75,6 +75,7 @@
                 <tr>
                     <th style="width:50px;">#</th>
                     <th>اسم الصنف</th>
+                    {% if warehouse_sales_invoice and warehouse_sales_invoice.show_warehouse_name %}<th>المخزن</th>{% endif %}
                     <th style="width:90px;">الكمية</th>
                     <th style="width:60px;">الفئة</th>
                     <th style="width:130px;">سعر الوحدة</th>
@@ -86,6 +87,10 @@
                 <tr class="{% if loop.index % 20 == 0 and not loop.last %}page-break-row{% endif %}">
                     <td class="item-cell">{{ loop.index }}</td>
                     <td class="item-cell" style="font-weight:700;">{{ item.item_name }}</td>
+                    {% if warehouse_sales_invoice and warehouse_sales_invoice.show_warehouse_name %}
+                    {% set warehouse_line = warehouse_sales_lines.get(item.id) %}
+                    <td class="item-cell">{{ warehouse_line.warehouse.name if warehouse_line else '—' }}</td>
+                    {% endif %}
                     <td class="item-cell" style="text-align:center;">{{ item.quantity|qty }}</td>
                     <td class="item-cell" style="text-align:center;">{{ item.unit_type or 'ق' }}</td>
                     <td class="item-cell">{{ item.unit_price|qty }}</td>
@@ -93,11 +98,11 @@
                 </tr>
                 {% endfor %}
                 {% if not invoice.items %}
-                <tr><td colspan="6" style="text-align:center;padding:20px;color:#999;">لا توجد اصناف</td></tr>
+                <tr><td colspan="{{ 7 if warehouse_sales_invoice and warehouse_sales_invoice.show_warehouse_name else 6 }}" style="text-align:center;padding:20px;color:#999;">لا توجد اصناف</td></tr>
                 {% endif %}
                 {% if invoice.items|length > 0 %}
                 <tr class="invoice-page-footer">
-                    <td colspan="6">
+                    <td colspan="{{ 7 if warehouse_sales_invoice and warehouse_sales_invoice.show_warehouse_name else 6 }}">
                         <div class="page-footer-inner">
                             <span>صفحة 1</span>
                             <span>{{ invoice.invoice_number }} - El Dahab Trading</span>

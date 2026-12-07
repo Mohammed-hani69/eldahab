@@ -1,0 +1,117 @@
+{% extends "warehouse/base.html" %}
+{% block title %}إضافة صنف للمخزن{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">رجوع للمخزن</a>{% endblock %}
+{% block content %}
+<div class="page-header">
+    <h1><i class="fas fa-boxes" style="margin-left:8px;"></i> إضافة صنف إلى {{ warehouse.name }}</h1>
+    <a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}" class="btn btn-ghost"><i class="fas fa-arrow-right" style="margin-left:6px;"></i> رجوع للمخزن</a>
+</div>
+
+<form method="POST" id="productForm" class="warehouse-product-layout">
+    <div>
+        <div class="data-card" style="margin-bottom:20px;">
+            <div class="data-card-header">
+                <h3><i class="fas fa-info-circle" style="margin-left:6px;color:var(--gold);"></i> بيانات الصنف</h3>
+                <span style="font-size:0.72rem;color:var(--text-muted);">الحقول المطلوبة *</span>
+            </div>
+            <div class="data-card-body">
+                <div class="form-row" style="margin-bottom:0;">
+                    <div class="form-group" style="flex:1;">
+                        <label><i class="fas fa-list-check" style="margin-left:4px;color:var(--gold);"></i> طريقة الإضافة *</label>
+                        <select id="productMode" class="form-control">
+                            <option value="new">إنشاء صنف جديد</option>
+                            <option value="existing">اختيار صنف مسجل</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="flex:1;">
+                        <label><i class="fas fa-warehouse" style="margin-left:4px;color:var(--gold);"></i> المخزن *</label>
+                        <input type="text" class="form-control" value="{{ warehouse.name }}" readonly>
+                    </div>
+                </div>
+
+                <div id="newProductFields">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>رقم الكرتونة، فريد *</label>
+                            <input type="text" name="carton_number" class="form-control" maxlength="120" placeholder="مثال: 000123" required>
+                        </div>
+                        <div class="form-group">
+                            <label>اسم الصنف *</label>
+                            <input type="text" name="item_name" class="form-control" maxlength="300" placeholder="اكتب اسم الصنف" required>
+                        </div>
+                    </div>
+                    <div class="form-row" style="margin-bottom:0;">
+                        <div class="form-group">
+                            <label>عدد القطع في الكرتونة *</label>
+                            <input type="number" name="carton_quantity" class="form-control" min="1" step="1" placeholder="12" required>
+                        </div>
+                        <div class="form-group">
+                            <label>سعر القطعة *</label>
+                            <input type="number" name="unit_price" class="form-control" min="0" step="any" value="0" required>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="existingProductField" hidden>
+                    <div class="form-row" style="margin-bottom:0;">
+                        <div class="form-group" style="flex:1;">
+                            <label>الصنف المسجل *</label>
+                            <select name="product_id" id="existingProduct" class="form-control" disabled>
+                                <option value="">اختر صنفًا</option>
+                                {% for product in products %}
+                                <option value="{{ product.id }}">{{ product.carton_number }} · {{ product.item_name }}</option>
+                                {% endfor %}
+                            </select>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="data-card">
+            <div class="data-card-header">
+                <h3><i class="fas fa-boxes" style="margin-left:6px;color:var(--gold);"></i> رصيد البداية</h3>
+                <span style="font-size:0.72rem;color:var(--text-muted);">يُسجل بالقطع</span>
+            </div>
+            <div class="data-card-body">
+                <div class="form-row" style="margin-bottom:0;">
+                    <div class="form-group" style="flex:1;margin-bottom:0;">
+                        <label>رصيد بداية المخزن بالقطع *</label>
+                        <input type="number" name="opening_quantity" class="form-control" min="0" step="any" value="0" required>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div style="display:flex;flex-direction:column;gap:20px;">
+        <div class="data-card">
+            <div class="data-card-body" style="display:flex;flex-direction:column;gap:12px;">
+                <button type="submit" class="btn btn-gold btn-lg" style="width:100%;"><i class="fas fa-save"></i> إضافة إلى المخزن</button>
+                <div style="padding:12px 16px;background:var(--success-bg);border-radius:var(--radius-xs);border:1px solid rgba(16,185,129,0.12);">
+                    <div style="display:flex;align-items:center;gap:8px;font-size:0.78rem;color:var(--success);font-weight:500;"><i class="fas fa-shield-alt"></i><span>إضافة الرصيد لا تعدل فواتير الماضي</span></div>
+                </div>
+            </div>
+        </div>
+    </div>
+</form>
+<script>
+const productMode = document.getElementById('productMode');
+const newProductFields = document.getElementById('newProductFields');
+const existingProductField = document.getElementById('existingProductField');
+const existingProduct = document.getElementById('existingProduct');
+function updateProductMode() {
+    const useExisting = productMode.value === 'existing';
+    newProductFields.hidden = useExisting;
+    existingProductField.hidden = !useExisting;
+    newProductFields.querySelectorAll('input').forEach(input => {
+        input.disabled = useExisting;
+        input.required = !useExisting;
+    });
+    existingProduct.disabled = !useExisting;
+    existingProduct.required = useExisting;
+}
+productMode.addEventListener('change', updateProductMode);
+updateProductMode();
+</script>
+{% endblock %}

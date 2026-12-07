@@ -1,0 +1,16 @@
+{% extends "warehouse/base.html" %}
+{% block title %}تعديل بيانات الصنف{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">رجوع للمخزن</a>{% endblock %}
+{% block content %}
+<section class="access-panel">
+    <h1>تعديل بيانات الصنف</h1>
+    <p class="access-note">تعديل الاسم أو السعر لا يغير رصيد الصنف في أي مخزن.</p>
+    <form method="POST" class="access-form">
+        <label>رقم الكرتونة<input type="text" name="carton_number" maxlength="120" value="{{ product.carton_number }}" required></label>
+        <label>اسم الصنف<input type="text" name="item_name" maxlength="300" value="{{ product.item_name }}" required></label>
+        <label>عدد القطع في الكرتونة<input type="number" name="carton_quantity" min="1" step="1" value="{{ product.carton_quantity }}" required></label>
+        <label>سعر القطعة<input type="number" name="unit_price" min="0" step="any" value="{{ product.unit_price }}" required></label>
+        <button type="submit" class="access-button">حفظ بيانات الصنف</button>
+    </form>
+</section>
+{% endblock %}

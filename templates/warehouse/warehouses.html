@@ -1,0 +1,51 @@
+{% extends "warehouse/base.html" %}
+{% block title %}إدارة المخازن{% endblock %}
+{% block page_class %}warehouse-wide{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.logout') }}">تسجيل الخروج</a>{% endblock %}
+{% block content %}
+<div class="page-header warehouse-page-header">
+    <h1><i class="fa-solid fa-warehouse" style="margin-left:8px;"></i> المخازن</h1>
+    <div class="page-header-actions">
+        <a href="{{ url_for('warehouse.dashboard') }}" class="btn btn-ghost"><i class="fas fa-arrow-right" style="margin-left:6px;"></i> رجوع للرئيسية</a>
+        {% if g.warehouse_user.is_admin %}
+        <a class="btn btn-gold" href="{{ url_for('warehouse.warehouse_create') }}"><i class="fa-solid fa-plus"></i> إنشاء مخزن</a>
+        {% endif %}
+    </div>
+</div>
+<div class="data-card warehouse-list-card">
+    <div class="data-card-header">
+        <h3><i class="fa-solid fa-boxes-stacked" style="margin-left:6px;color:var(--gold);"></i> قائمة المخازن</h3>
+        <span class="warehouse-list-count">{{ warehouses|length }} مخزن</span>
+    </div>
+    <div class="data-card-body warehouse-card-list-body">
+    <div class="warehouse-card-list">
+        {% for warehouse in warehouses %}
+        <article class="warehouse-card-new {{ 'warehouse-card-new-inactive' if not warehouse.is_active else '' }}">
+            <div class="warehouse-card-new-accent"></div>
+            <a class="warehouse-card-new-main" href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">
+                <span class="warehouse-card-new-icon"><i class="fa-solid fa-warehouse"></i></span>
+                <span class="warehouse-card-new-info">
+                    <span class="warehouse-card-new-status {{ 'active' if warehouse.is_active else 'inactive' }}">{{ 'نشط' if warehouse.is_active else 'متوقف' }}</span>
+                    <strong>{{ warehouse.name }}</strong>
+                    <small><i class="fa-solid fa-location-dot"></i> {{ warehouse.location or 'بدون موقع محدد' }}</small>
+                </span>
+                <span class="warehouse-card-new-count"><strong>{{ warehouse.stocks|length }}</strong><small>صنف</small></span>
+            </a>
+            <div class="warehouse-card-new-actions">
+                <a class="warehouse-card-new-sales" href="{{ url_for('warehouse.warehouse_daily_sales', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-receipt"></i><span>مبيعات اليوم</span></a>
+                {% if g.warehouse_user.is_admin %}
+                <div class="warehouse-card-new-controls">
+                    <a class="warehouse-card-new-edit" href="{{ url_for('warehouse.warehouse_edit', warehouse_id=warehouse.id) }}" title="تعديل بيانات المخزن"><i class="fa-solid fa-pen"></i><span>تعديل</span></a>
+                    <form method="POST" action="{{ url_for('warehouse.warehouse_archive', warehouse_id=warehouse.id) }}" onsubmit="return confirm('تأكيد تغيير حالة المخزن؟');">
+                        <button class="warehouse-card-new-status-button" type="submit" title="{{ 'إيقاف' if warehouse.is_active else 'إعادة تفعيل' }}"><i class="fa-solid {{ 'fa-box-archive' if warehouse.is_active else 'fa-rotate-left' }}"></i><span>{{ 'إيقاف' if warehouse.is_active else 'تفعيل' }}</span></button>
+                    </form>
+                </div>
+                {% endif %}
+            </div>
+        </article>
+        {% else %}
+        <div class="warehouse-empty"><i class="fa-solid fa-warehouse"></i><p>لم يتم إنشاء مخازن بعد</p></div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

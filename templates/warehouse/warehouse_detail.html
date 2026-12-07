@@ -1,0 +1,187 @@
+{% extends "warehouse/base.html" %}
+{% block title %}{{ warehouse.name }}{% endblock %}
+{% block page_class %}warehouse-wide{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_list') }}">كل المخازن</a>{% endblock %}
+{% block content %}
+<section class="access-panel">
+    <div class="access-toolbar">
+        <div>
+            <h1 style="margin:0 0 4px;">{{ warehouse.name }}</h1>
+            <span class="access-note">{{ warehouse.location or 'بدون موقع محدد' }} · {{ 'نشط' if warehouse.is_active else 'متوقف' }}</span>
+        </div>
+        <div class="warehouse-actions">
+            {% if g.warehouse_user.is_admin %}
+            <a href="{{ url_for('warehouse.warehouse_edit', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-pen"></i> تعديل المخزن</a>
+            <a class="access-button small" href="{{ url_for('warehouse.warehouse_product_add', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-plus"></i> إضافة صنف</a>
+            {% endif %}
+            {% if destination_warehouses %}
+            <a class="access-button small transfer-link" href="#warehouse-transfer"><i class="fa-solid fa-right-left"></i> ترحيل إلى مخزن</a>
+            {% endif %}
+            <a class="access-button small sales-link" href="{{ url_for('warehouse.warehouse_daily_sales', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-receipt"></i> مبيعات اليوم</a>
+        </div>
+    </div>
+    {% if warehouse.notes %}<p class="access-note">{{ warehouse.notes }}</p>{% endif %}
+    {% if import_result %}
+    <div class="import-result" role="status">
+        <strong>اكتمل الاستيراد: {{ import_result.imported }} صنف.</strong>
+        {% if import_result.skipped_rows %}
+        <p>لم يتم رفع {{ import_result.skipped_rows|length }} صف. أرقام الصفوف وأسباب التخطي:</p>
+        <div class="access-table-wrap import-report-wrap">
+            <table class="access-table">
+                <thead><tr><th>رقم الصف في Excel</th><th>سبب التخطي</th></tr></thead>
+                <tbody>
+                    {% for row in import_result.skipped_rows %}
+                    <tr><td>{{ row.row }}</td><td>{{ row.reason }}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p>تم رفع جميع الصفوف الصالحة، ولم يتم تخطي أي صف.</p>
+        {% endif %}
+    </div>
+    {% endif %}
+    {% if g.warehouse_user.is_admin and warehouse.is_active %}
+    <div class="excel-import-tools">
+        <div>
+            <strong><i class="fa-solid fa-file-excel"></i> استيراد المنتجات من Excel</strong>
+            <small>ارفع ملف .xlsx بالأعمدة المحددة، ثم راجع المعاينة قبل الإضافة.</small>
+        </div>
+        <div class="excel-import-actions">
+            <a class="access-button small import-template-button" href="{{ url_for('warehouse.warehouse_product_import_template', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-download"></i> تنزيل القالب</a>
+            <form method="POST" action="{{ url_for('warehouse.warehouse_product_import_preview', warehouse_id=warehouse.id) }}" enctype="multipart/form-data">
+                <input type="file" name="workbook" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" required>
+                <button type="submit" class="access-button small"><i class="fa-solid fa-magnifying-glass"></i> معاينة الملف</button>
+            </form>
+        </div>
+    </div>
+    {% endif %}
+    <div class="warehouse-list-heading"><h2>الأصناف والأرصدة</h2><span class="warehouse-card-count">{{ stocks|length }} صنف</span></div>
+    <div class="access-table-wrap">
+        <table class="access-table stock-table">
+            <thead><tr><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>تسوية رصيد</th>{% if g.warehouse_user.is_admin %}<th></th>{% endif %}</tr></thead>
+            <tbody>
+                {% for stock in stocks %}
+                <tr>
+                    <td>{{ stock.product.carton_number }}</td>
+                    <td>{{ stock.product.item_name }}</td>
+                    <td>{{ stock.product.carton_quantity }}</td>
+                    <td>{{ "{:,.2f}".format(stock.product.unit_price) }} ج.م</td>
+                    <td class="stock-quantity">{{ "{:,.2f}".format(stock.quantity) }}</td>
+                    <td>
+                        <form method="POST" action="{{ url_for('warehouse.warehouse_stock_adjust', warehouse_id=warehouse.id, stock_id=stock.id) }}" class="stock-adjust-form">
+                            <select name="direction" class="access-select" aria-label="نوع التسوية"><option value="add">زيادة</option><option value="remove">نقص</option></select>
+                            <input type="number" name="quantity" min="0.01" step="any" placeholder="كمية" required>
+                            <input type="text" name="note" maxlength="300" placeholder="سبب التسوية" required>
+                            <button type="submit" class="access-icon-button" title="حفظ التسوية"><i class="fa-solid fa-check"></i></button>
+                        </form>
+                    </td>
+                    {% if g.warehouse_user.is_admin %}
+                    <td><a class="access-icon-button edit-stock-link" href="{{ url_for('warehouse.warehouse_product_edit', warehouse_id=warehouse.id, stock_id=stock.id) }}" title="تعديل بيانات الصنف"><i class="fa-solid fa-pen"></i></a></td>
+                    {% endif %}
+                </tr>
+                {% else %}
+                <tr><td colspan="{{ 7 if g.warehouse_user.is_admin else 6 }}" class="table-empty">لا توجد أصناف في هذا المخزن بعد</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+{% if destination_warehouses %}
+<section class="access-panel transfer-panel" id="warehouse-transfer">
+    <div class="warehouse-list-heading">
+        <h2><i class="fa-solid fa-right-left"></i> ترحيل أصناف إلى مخزن آخر</h2>
+        <span class="warehouse-card-count">من {{ warehouse.name }}</span>
+    </div>
+    <form method="POST" action="{{ url_for('warehouse.warehouse_transfer_create', source_warehouse_id=warehouse.id) }}" class="warehouse-transfer-form">
+        <div class="transfer-header-row">
+            <div class="form-group">
+                <label>مخزن الوجهة *</label>
+                <select name="destination_warehouse_id" class="form-control" required>
+                    <option value="">اختر مخزن الوجهة</option>
+                    {% for destination in destination_warehouses %}
+                    <option value="{{ destination.id }}">{{ destination.name }}{% if destination.location %} — {{ destination.location }}{% endif %}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="form-group">
+                <label>ملاحظة</label>
+                <input type="text" name="note" class="form-control" maxlength="300" placeholder="سبب الترحيل أو رقم الإذن">
+            </div>
+        </div>
+        <div class="access-table-wrap transfer-table-wrap">
+            <table class="access-table transfer-table">
+                <thead><tr><th>الصنف</th><th>رقم الكرتونة</th><th>الرصيد المتاح</th><th>الكمية المراد ترحيلها</th></tr></thead>
+                <tbody>
+                    {% for stock in stocks %}
+                    <tr>
+                        <td>{{ stock.product.item_name }}</td>
+                        <td>{{ stock.product.carton_number }}</td>
+                        <td class="stock-quantity">{{ "{:,.2f}".format(stock.quantity) }}</td>
+                        <td>
+                            <input type="hidden" name="product_id_{{ loop.index0 }}" value="{{ stock.product_id }}">
+                            <input type="number" name="quantity_{{ loop.index0 }}" class="form-control" min="0" max="{{ stock.quantity|qty }}" step="any" placeholder="0">
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr><td colspan="4" class="table-empty">لا توجد أصناف متاحة للترحيل</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% if stocks %}
+        <div class="transfer-actions">
+            <button type="submit" class="access-button"><i class="fa-solid fa-right-left"></i> تنفيذ الترحيل</button>
+        </div>
+        {% endif %}
+    </form>
+</section>
+{% endif %}
+
+<section class="access-panel transfer-history-panel">
+    <div class="warehouse-list-heading"><h2>سجل الترحيلات</h2><span class="warehouse-card-count">آخر 30 ترحيل</span></div>
+    <div class="access-table-wrap">
+        <table class="access-table">
+            <thead><tr><th>رقم الترحيل</th><th>التاريخ</th><th>من</th><th>إلى</th><th>عدد الأصناف</th><th>المسؤول</th></tr></thead>
+            <tbody>
+                {% for transfer in transfer_history %}
+                <tr>
+                    <td>{{ transfer.transfer_number }}</td>
+                    <td>{{ transfer.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td>{{ transfer.from_warehouse.name }}</td>
+                    <td>{{ transfer.to_warehouse.name }}</td>
+                    <td>{{ transfer.lines|length }}</td>
+                    <td>{{ (transfer.warehouse_user.full_name or transfer.warehouse_user.username) if transfer.warehouse_user else '—' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="table-empty">لا توجد ترحيلات مسجلة لهذا المخزن</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+
+<section class="access-panel movement-panel">
+    <div class="warehouse-list-heading"><h2>آخر حركات المخزن</h2><span class="warehouse-card-count">آخر 30 حركة</span></div>
+    <div class="access-table-wrap">
+        <table class="access-table">
+            <thead><tr><th>التاريخ</th><th>الصنف</th><th>الحركة</th><th>الكمية</th><th>المستخدم</th><th>البيان</th></tr></thead>
+            <tbody>
+                {% for movement in recent_movements %}
+                <tr>
+                    <td>{{ movement.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                    <td>{{ movement.product.item_name }} · {{ movement.product.carton_number }}</td>
+                    <td>{{ 'رصيد بداية' if movement.movement_type == 'opening' else ('استيراد Excel' if movement.movement_type == 'excel_import' else ('استلام مشتريات' if movement.movement_type == 'purchase_receipt' else ('خصم بيع' if movement.movement_type == 'sales_deduction' else ('عكس خصم بيع' if movement.movement_type == 'sales_deduction_reversal' else ('ترحيل صادر' if movement.movement_type == 'warehouse_transfer_out' else ('ترحيل وارد' if movement.movement_type == 'warehouse_transfer_in' else 'تسوية')))))) }}</td>
+                    <td class="{{ 'movement-add' if movement.quantity_delta > 0 else 'movement-remove' }}">{{ '+' if movement.quantity_delta > 0 else '' }}{{ "{:,.2f}".format(movement.quantity_delta) }}</td>
+                    <td>{{ (movement.warehouse_user.full_name or movement.warehouse_user.username) if movement.warehouse_user else ((movement.account_user.full_name or movement.account_user.username) if movement.account_user else '—') }}</td>
+                    <td>{{ movement.note or '—' }}</td>
+                </tr>
+                {% else %}
+                <tr><td colspan="6" class="table-empty">لا توجد حركات مسجلة بعد</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</section>
+{% endblock %}
