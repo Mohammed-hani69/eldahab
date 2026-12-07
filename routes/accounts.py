@@ -1034,6 +1034,37 @@ def employees_list():
     return render_template('employees_list.html', users=users, PAGES=PAGES)
 
 
+def _save_employee_permissions(user, selected_pages, selected_warehouse_ids):
+    valid_pages = [page for page in selected_pages if page in PAGES]
+    UserPermission.query.filter_by(user_id=user.id).delete()
+    for page in valid_pages:
+        db.session.add(UserPermission(user_id=user.id, page=page))
+
+    WarehouseAccess.query.filter_by(user_id=user.id).delete()
+    if 'warehouse' not in valid_pages:
+        return
+
+    selected_ids = {
+        int(value) for value in selected_warehouse_ids
+        if value.isdigit()
+    }
+    warehouses = Warehouse.query.filter(Warehouse.id.in_(selected_ids)).all() if selected_ids else []
+    for warehouse in warehouses:
+        db.session.add(WarehouseAccess(user_id=user.id, warehouse_id=warehouse.id))
+
+
+def _employee_form_context(user=None):
+    return {
+        'user': user,
+        'PAGES': PAGES,
+        'warehouses': Warehouse.query.order_by(Warehouse.name).all(),
+        'warehouse_access_ids': {
+            access.warehouse_id
+            for access in WarehouseAccess.query.filter_by(user_id=user.id).all()
+        } if user else set(),
+    }
+
+
 @app.route('/employees/add', methods=['GET', 'POST'])
 @login_required
 def employee_add():
@@ -1044,7 +1075,7 @@ def employee_add():
         username = request.form.get('username', '').strip()
         if User.query.filter_by(username=username).first():
             flash('اسم المستخدم موجود بالفعل', 'danger')
-            return render_template('employee_form.html', user=None, PAGES=PAGES)
+            return render_template('employee_form.html', **_employee_form_context())
         u = User(
             username=username,
             full_name=request.form.get('full_name', ''),
@@ -1054,13 +1085,15 @@ def employee_add():
         u.set_password(request.form.get('password', '123456'))
         db.session.add(u)
         db.session.flush()
-        for page in request.form.getlist('permissions'):
-            if page in PAGES:
-                db.session.add(UserPermission(user_id=u.id, page=page))
+        _save_employee_permissions(
+            u,
+            request.form.getlist('permissions'),
+            request.form.getlist('warehouse_ids'),
+        )
         db.session.commit()
         flash('تم اضافة الموظف بنجاح', 'success')
         return redirect(url_for('employees_list'))
-    return render_template('employee_form.html', user=None, PAGES=PAGES)
+    return render_template('employee_form.html', **_employee_form_context())
 
 
 @app.route('/employees/<int:user_id>/edit', methods=['GET', 'POST'])
@@ -1077,14 +1110,15 @@ def employee_edit(user_id):
         new_pass = request.form.get('password', '').strip()
         if new_pass:
             u.set_password(new_pass)
-        UserPermission.query.filter_by(user_id=u.id).delete()
-        for page in request.form.getlist('permissions'):
-            if page in PAGES:
-                db.session.add(UserPermission(user_id=u.id, page=page))
+        _save_employee_permissions(
+            u,
+            request.form.getlist('permissions'),
+            request.form.getlist('warehouse_ids'),
+        )
         db.session.commit()
         flash('تم تعديل بيانات الموظف بنجاح', 'success')
         return redirect(url_for('employees_list'))
-    return render_template('employee_form.html', user=u, PAGES=PAGES)
+    return render_template('employee_form.html', **_employee_form_context(u))
 
 
 @app.route('/employees/<int:user_id>/delete', methods=['POST'])
@@ -1113,17 +1147,12 @@ def employee_permissions(user_id):
         return redirect(url_for('dashboard'))
     u = User.query.get_or_404(user_id)
     if request.method == 'POST':
-        UserPermission.query.filter_by(user_id=u.id).delete()
         selected_pages = request.form.getlist('permissions')
-        for page in selected_pages:
-            if page in PAGES:
-                db.session.add(UserPermission(user_id=u.id, page=page))
-        WarehouseAccess.query.filter_by(user_id=u.id).delete()
-        if 'warehouse' in selected_pages:
-            selected_ids = {int(value) for value in request.form.getlist('warehouse_ids') if value.isdigit()}
-            valid_warehouses = Warehouse.query.filter(Warehouse.id.in_(selected_ids)).all() if selected_ids else []
-            for warehouse in valid_warehouses:
-                db.session.add(WarehouseAccess(user_id=u.id, warehouse_id=warehouse.id))
+        _save_employee_permissions(
+            u,
+            selected_pages,
+            request.form.getlist('warehouse_ids'),
+        )
         db.session.commit()
         flash('تم تحديث الصلاحيات بنجاح', 'success')
         return redirect(url_for('employees_list'))

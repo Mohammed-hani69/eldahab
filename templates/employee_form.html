@@ -98,6 +98,27 @@
                             {% endfor %}
                         </div>
                     </div>
+                    {% if group_name == 'الادارة' %}
+                    <div id="warehouseAccessSection" style="margin:16px 0;padding:14px;border:1px solid #e2e8f0;border-radius:var(--radius-sm);">
+                        <div style="font-weight:600;font-size:0.85rem;color:var(--navy);margin-bottom:8px;">
+                            <i class="fas fa-warehouse" style="margin-left:6px;color:var(--gold);"></i> المخازن التي يظهرها نظام المخازن للموظف
+                        </div>
+                        <p style="font-size:0.76rem;color:var(--text-muted);margin:0 0 10px;">حدد كل المخازن التي يمكن لهذا الموظف رؤيتها. المخازن غير المحددة لن تظهر له ولن يستطيع فتحها.</p>
+                        {% if warehouses %}
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                            {% for warehouse in warehouses %}
+                            <label class="perm-check" style="display:flex;align-items:center;gap:8px;padding:8px 12px;border:1px solid #e2e8f0;border-radius:var(--radius-xs);cursor:pointer;font-size:0.82rem;">
+                                <input type="checkbox" name="warehouse_ids" value="{{ warehouse.id }}" style="accent-color:var(--gold);width:15px;height:15px;"
+                                    {{ 'checked' if warehouse.id in warehouse_access_ids }}>
+                                <span>{{ warehouse.name }}{% if not warehouse.is_active %} (متوقف){% endif %}</span>
+                            </label>
+                            {% endfor %}
+                        </div>
+                        {% else %}
+                        <p style="margin:0;color:var(--text-muted);font-size:0.82rem;">لا توجد مخازن مسجلة في النظام.</p>
+                        {% endif %}
+                    </div>
+                    {% endif %}
                     {% endfor %}
 
                     <div style="display:flex;gap:8px;margin-top:16px;padding-top:12px;border-top:1px solid #f1f5f9;">
@@ -133,6 +154,15 @@ function toggleAll(state) {
             label.style.background = state ? 'rgba(207,163,64,0.03)' : 'transparent';
         }
     });
+    updateWarehouseAccessVisibility();
+}
+
+var warehousePermission = document.querySelector('input[name="permissions"][value="warehouse"]');
+var warehouseAccessSection = document.getElementById('warehouseAccessSection');
+function updateWarehouseAccessVisibility() {
+    if (warehouseAccessSection) {
+        warehouseAccessSection.style.display = warehousePermission && warehousePermission.checked ? 'block' : 'none';
+    }
 }
 
 function updateToggleCard(card, checked, activeColor, inactiveColor) {
@@ -174,6 +204,7 @@ document.querySelectorAll('input[name="permissions"]').forEach(function(cb) {
             label.style.borderColor = '#e2e8f0';
             label.style.background = 'transparent';
         }
+        if (cb === warehousePermission) updateWarehouseAccessVisibility();
     });
     if (cb.checked) {
         var label = cb.closest('label');
@@ -181,5 +212,6 @@ document.querySelectorAll('input[name="permissions"]').forEach(function(cb) {
         label.style.background = 'rgba(207,163,64,0.03)';
     }
 });
+updateWarehouseAccessVisibility();
 </script>
 {% endblock %}
