@@ -1,13 +1,13 @@
 {% extends "warehouse/base.html" %}
 {% block title %}مبيعات اليوم{% endblock %}
 {% block page_class %}warehouse-wide{% endblock %}
-{% block header_action %}<a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id) }}">عودة للمخزن</a>{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_list') }}">المخازن</a>{% endblock %}
 {% block content %}
 <section class="access-panel">
     <div class="access-toolbar">
         <div>
-            <h1 style="margin:0 0 4px;"><i class="fa-solid fa-receipt"></i> مبيعات المخزن</h1>
-            <span class="access-note">{{ warehouse.name }}</span>
+            <h1 style="margin:0 0 4px;"><i class="fa-solid fa-receipt"></i> مبيعات اليوم</h1>
+            <span class="access-note">اختر المخزن والصنف الذي تريد خصم المبيعات منه</span>
         </div>
         <form method="GET" class="daily-sales-filter">
             <label for="salesDate">التاريخ</label>
@@ -17,7 +17,7 @@
     </div>
 
     <div class="warehouse-list-heading">
-        <h2>بنود البيع المؤجرة للمخزن</h2>
+        <h2>بنود البيع</h2>
         <span class="warehouse-card-count">{{ lines|length }} بند</span>
     </div>
     <div class="access-table-wrap daily-sales-table-wrap">
@@ -28,9 +28,8 @@
                     <th>رقم الفاتورة</th>
                     <th>العميل</th>
                     <th>المنتج</th>
-                    <th>رقم الكرتونة</th>
-                    <th>الكمية بالقطع</th>
-                    <th>الحالة</th>
+                    <th>الكمية المباعة</th>
+                    <th>الخصم من المخزن</th>
                 </tr>
             </thead>
             <tbody>
@@ -39,23 +38,33 @@
                     <td>{{ line.invoice.date.strftime('%H:%M') }}</td>
                     <td><a class="daily-invoice-link" href="{{ url_for('invoice_view', invoice_id=line.invoice_id) }}">{{ line.invoice.invoice_number }}</a></td>
                     <td>{{ line.invoice.customer.name }}</td>
-                    <td>{{ line.product.item_name }}</td>
-                    <td>{{ line.product.carton_number }}</td>
-                    <td class="stock-quantity">{{ "{:,.2f}".format(line.quantity) }}</td>
+                    <td>{{ line.invoice_item.item_name }}</td>
+                    <td class="stock-quantity">{{ line.invoice_item.quantity|qty }} {{ line.invoice_item.unit_type or 'ق' }}{% if line.deducted %}<small class="deduction-meta">({{ "{:,.2f}".format(line.quantity) }} قطعة من {{ line.warehouse.name }})</small>{% endif %}</td>
                     <td>
                         {% if line.deducted %}
                         <span class="deduction-status deducted"><i class="fa-solid fa-circle-check"></i> تم الخصم</span>
                         <small class="deduction-meta">{{ line.deducted_at.strftime('%Y-%m-%d %H:%M') if line.deducted_at else '' }}</small>
                         {% else %}
-                        <form method="POST" action="{{ url_for('warehouse.warehouse_confirm_sales_deduction', sales_line_id=line.id) }}" class="deduction-confirm-form" onsubmit="return confirm('تأكيد خصم كمية هذا الصنف من المخزن؟');">
-                            <input type="hidden" name="warehouse_id" value="{{ warehouse.id }}">
+                        {% set options = stock_options.get(line.id, []) %}
+                        {% if options %}
+                        <form method="POST" action="{{ url_for('warehouse.warehouse_confirm_sales_deduction', sales_line_id=line.id) }}" class="deduction-confirm-form" onsubmit="return confirm('تأكيد خصم كمية هذا الصنف من المخزن المحدد؟');">
+                            <input type="hidden" name="date" value="{{ selected_date.strftime('%Y-%m-%d') }}">
+                            <select name="stock_selection" class="form-control" required>
+                                <option value="">اختر المخزن والصنف</option>
+                                {% for stock in options %}
+                                <option value="{{ stock.warehouse_id }}:{{ stock.product_id }}">{{ stock.warehouse.name }} · {{ stock.product.carton_number }} · المتاح {{ stock.quantity|qty }} قطعة</option>
+                                {% endfor %}
+                            </select>
                             <button type="submit" class="access-button small deduction-button"><i class="fa-solid fa-minus"></i> تأكيد الخصم</button>
                         </form>
+                        {% else %}
+                        <span class="access-note">لا يوجد هذا الصنف في مخازنك المتاحة</span>
+                        {% endif %}
                         {% endif %}
                     </td>
                 </tr>
                 {% else %}
-                <tr><td colspan="7" class="table-empty">لا توجد مبيعات مربوطة بهذا المخزن في التاريخ المحدد</td></tr>
+                <tr><td colspan="6" class="table-empty">لا توجد مبيعات في التاريخ المحدد</td></tr>
                 {% endfor %}
             </tbody>
         </table>

@@ -118,17 +118,6 @@
                             </label>
                         </div>
                     </div>
-                    {% if invoice_stock_mode %}
-                    <div class="form-row" style="margin-bottom:0;">
-                        <div class="form-group" style="display:flex;align-items:center;gap:12px;flex-basis:100%;">
-                            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin:0;white-space:nowrap;">
-                                <input type="checkbox" name="show_warehouse_name" value="1" {% if show_warehouse_names %}checked{% endif %} style="width:18px;height:18px;accent-color:var(--gold);cursor:pointer;">
-                                <i class="fas fa-warehouse" style="color:var(--gold);font-size:0.85rem;"></i>
-                                إظهار اسم المخزن في الفاتورة
-                            </label>
-                        </div>
-                    </div>
-                    {% endif %}
                     <div id="customerBalanceBox" style="display:none;margin-top:10px;padding:12px 16px;background:linear-gradient(135deg,#fef9ee,#fff8e6);border:1px solid rgba(207,163,64,0.25);border-radius:var(--radius-sm);direction:rtl;">
                         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px;">
                             <i class="fas fa-receipt" style="color:var(--navy);font-size:0.9rem;"></i>
@@ -159,10 +148,9 @@
                     <button type="button" class="btn btn-gold btn-sm" onclick="addRow()"><i class="fas fa-plus"></i> اضافة صنف</button>
                 </div>
                 <div class="data-card-body" style="padding:16px;">
-                    <div class="item-row invoice-row header {{ 'inventory-row' if invoice_stock_mode else '' }}">
+                    <div class="item-row invoice-row header">
                         <span>#</span>
                         <span>اسم الصنف</span>
-                        {% if invoice_stock_mode %}<span>المخزن</span>{% endif %}
                         <span>الكمية</span>
                         <span>الفئة</span>
                         <span>سعر الوحدة</span>
@@ -172,30 +160,16 @@
                     <div id="itemsBody">
                         {% if invoice and invoice.items %}
                         {% for item in invoice.items %}
-                        <div class="item-row invoice-row {{ 'inventory-row' if invoice_stock_mode else '' }}" data-index="{{ loop.index0 }}">
+                        <div class="item-row invoice-row" data-index="{{ loop.index0 }}">
                             <span>{{ loop.index }}</span>
                             <div class="autocomplete-wrap">
-                                <input type="text" name="item_name_{{ loop.index0 }}" class="form-control item-name-input" placeholder="{{ 'ابحث عن صنف أو رقم كرتونة' if invoice_stock_mode else 'اسم الصنف' }}" autocomplete="off" value="{{ item.item_name }}">
+                                <input type="text" name="item_name_{{ loop.index0 }}" class="form-control item-name-input" placeholder="{{ 'ابحث عن اسم الصنف' if invoice_stock_mode else 'اسم الصنف' }}" autocomplete="off" value="{{ item.item_name }}">
                                 {% if invoice_stock_mode %}
                                 {% set stock_line = warehouse_sales_lines.get(item.id) %}
                                 <input type="hidden" class="warehouse-product-id" name="warehouse_product_id_{{ loop.index0 }}" value="{{ stock_line.product_id if stock_line else '' }}">
                                 {% endif %}
                                 <div class="autocomplete-dropdown"></div>
                             </div>
-                            {% if invoice_stock_mode %}
-                            {% set stock_line = warehouse_sales_lines.get(item.id) %}
-                            <div class="invoice-warehouse-field">
-                                {% set selected_stock = namespace(quantity=none) %}
-                                <select name="warehouse_id_{{ loop.index0 }}" class="form-control item-warehouse" aria-label="مخزن الصنف">
-                                    <option value="">اختر المخزن</option>
-                                    {% for stock_option in invoice_stock_warehouse_options.get(item.id, []) %}
-                                    {% if stock_line and stock_line.warehouse_id == stock_option.warehouse_id %}{% set selected_stock.quantity = stock_option.quantity %}{% endif %}
-                                    <option value="{{ stock_option.warehouse_id }}" data-available="{{ stock_option.quantity }}" {% if stock_line and stock_line.warehouse_id == stock_option.warehouse_id %}selected{% endif %}>{{ stock_option.warehouse.name }} · المتاح: {{ stock_option.quantity|qty }}</option>
-                                    {% endfor %}
-                                </select>
-                                <small class="warehouse-availability-label">{% if selected_stock.quantity is not none %}المتاح: {{ selected_stock.quantity|qty }} قطعة{% else %}اختر المخزن بعد اختيار المنتج{% endif %}</small>
-                            </div>
-                            {% endif %}
                             <input type="number" name="item_qty_{{ loop.index0 }}" class="form-control item-qty" min="0" step="any" placeholder="0" oninput="calcRow(this)" value="{{ item.quantity|qty }}">
                             <input type="text" name="item_unit_{{ loop.index0 }}" class="unit-type-input item-unit" value="{{ item.unit_type or 'ق' }}" readonly>
                             <input type="number" name="item_price_{{ loop.index0 }}" class="form-control item-price" min="0" step="any" placeholder="0" oninput="calcRow(this); clearRowError(this)" value="{{ item.unit_price or 0 }}">
@@ -204,23 +178,15 @@
                         </div>
                         {% endfor %}
                         {% else %}
-                        <div class="item-row invoice-row {{ 'inventory-row' if invoice_stock_mode else '' }}" data-index="0">
+                        <div class="item-row invoice-row" data-index="0">
                             <span>1</span>
                             <div class="autocomplete-wrap">
-                                <input type="text" name="item_name_0" class="form-control item-name-input" placeholder="{{ 'ابحث عن صنف أو رقم كرتونة' if invoice_stock_mode else 'اسم الصنف' }}" autocomplete="off">
+                                <input type="text" name="item_name_0" class="form-control item-name-input" placeholder="{{ 'ابحث عن اسم الصنف' if invoice_stock_mode else 'اسم الصنف' }}" autocomplete="off">
                                 {% if invoice_stock_mode %}
                                 <input type="hidden" class="warehouse-product-id" name="warehouse_product_id_0" value="">
                                 {% endif %}
                                 <div class="autocomplete-dropdown"></div>
                             </div>
-                            {% if invoice_stock_mode %}
-                            <div class="invoice-warehouse-field">
-                                <select name="warehouse_id_0" class="form-control item-warehouse" aria-label="مخزن الصنف" disabled>
-                                    <option value="">اختر المنتج أولًا</option>
-                                </select>
-                                <small class="warehouse-availability-label">المتاح يظهر بعد اختيار المخزن</small>
-                            </div>
-                            {% endif %}
                             <input type="number" name="item_qty_0" class="form-control item-qty" min="0" step="any" placeholder="0" oninput="calcRow(this)">
                             <input type="text" name="item_unit_0" class="unit-type-input item-unit" value="ق" readonly>
                             <input type="number" name="item_price_0" class="form-control item-price" min="0" step="any" placeholder="0" oninput="calcRow(this); clearRowError(this)">
@@ -284,25 +250,15 @@
 
 <style>
 #itemsBody > .item-row.invoice-row { grid-template-columns:40px minmax(0,1fr) 80px 60px 110px 110px 36px; }
-#itemsBody > .item-row.invoice-row.inventory-row,
-.item-row.invoice-row.inventory-row.header { grid-template-columns:40px minmax(180px,1.5fr) minmax(170px,1fr) 75px 55px 100px 100px 36px; }
-.invoice-warehouse-field { min-width:0; }
-.invoice-warehouse-field .form-control { width:100%;min-width:0;padding:7px 6px;font-size:.76rem; }
-.warehouse-availability-label { display:block;min-height:14px;margin-top:3px;color:var(--text-muted);font-size:.67rem;white-space:nowrap; }
-@media (max-width:900px) {
-    #itemsBody > .item-row.invoice-row.inventory-row { min-width:760px; }
-}
 @media (max-width:600px) {
-    #itemsBody > .item-row.invoice-row.inventory-row { min-width:0;grid-template-columns:30px minmax(0,1fr) 64px !important;gap:6px; }
-    .item-row.invoice-row.inventory-row > :first-child { grid-column:1;grid-row:1 / 3; }
-    .item-row.invoice-row.inventory-row > .autocomplete-wrap { grid-column:2;grid-row:1; }
-    .item-row.invoice-row.inventory-row > .invoice-warehouse-field { grid-column:2;grid-row:2; }
-    .item-row.invoice-row.inventory-row > .item-qty { grid-column:3;grid-row:1; }
-    .item-row.invoice-row.inventory-row > .item-unit { grid-column:3;grid-row:2; }
-    .item-row.invoice-row.inventory-row > .item-price { grid-column:1 / 3;grid-row:3; }
-    .item-row.invoice-row.inventory-row > .row-total { grid-column:3;grid-row:3; }
-    .item-row.invoice-row.inventory-row > .btn-remove { grid-column:3;grid-row:4; }
-    .invoice-warehouse-field .form-control { font-size:.7rem; }
+    #itemsBody > .item-row.invoice-row { min-width:0;grid-template-columns:30px minmax(0,1fr) 64px !important;gap:6px; }
+    .item-row.invoice-row > :first-child { grid-column:1;grid-row:1 / 3; }
+    .item-row.invoice-row > .autocomplete-wrap { grid-column:2;grid-row:1; }
+    .item-row.invoice-row > .item-qty { grid-column:3;grid-row:1; }
+    .item-row.invoice-row > .item-unit { grid-column:3;grid-row:2; }
+    .item-row.invoice-row > .item-price { grid-column:1 / 3;grid-row:3; }
+    .item-row.invoice-row > .row-total { grid-column:3;grid-row:3; }
+    .item-row.invoice-row > .btn-remove { grid-column:3;grid-row:4; }
 }
 .autocomplete-wrap { position: relative; }
 .autocomplete-dropdown {
@@ -512,59 +468,22 @@ function closeAllDropdowns() {
     activeIndex = -1;
 }
 
-function updateWarehouseAvailability(select) {
-    const row = select.closest('.item-row');
-    const label = row.querySelector('.warehouse-availability-label');
-    const option = select.selectedOptions[0];
-    if (label) {
-        label.textContent = option && option.dataset.available
-            ? 'المتاح: ' + Number(option.dataset.available).toLocaleString('ar-EG', { maximumFractionDigits: 2 }) + ' قطعة'
-            : 'اختر المخزن بعد اختيار المنتج';
-    }
-}
-
-function setInvoiceWarehouseOptions(row, warehouses, selectedWarehouseId) {
-    const select = row.querySelector('.item-warehouse');
-    if (!select) return;
-    select.replaceChildren(new Option(warehouses.length ? 'اختر المخزن' : 'اختر المنتج أولًا', ''));
-    warehouses.forEach(function(warehouse) {
-        const quantity = Number(warehouse.available_quantity) || 0;
-        const option = new Option(
-            warehouse.warehouse_name + ' · المتاح: ' + quantity.toLocaleString('ar-EG', { maximumFractionDigits: 2 }),
-            warehouse.warehouse_id
-        );
-        option.dataset.available = quantity;
-        select.appendChild(option);
-    });
-    select.disabled = warehouses.length === 0;
-    select.value = selectedWarehouseId ? String(selectedWarehouseId) : '';
-    updateWarehouseAvailability(select);
-}
-
-document.addEventListener('change', function(event) {
-    if (event.target.matches('.item-warehouse')) updateWarehouseAvailability(event.target);
-});
-
 function addRow(focusField) {
     rowIndex++;
     const container = document.getElementById('itemsBody');
     const div = document.createElement('div');
-    div.className = 'item-row invoice-row' + (invoiceStockMode ? ' inventory-row' : '');
+    div.className = 'item-row invoice-row';
     div.dataset.index = rowIndex;
         const stockFields = invoiceStockMode
             ? `<input type="hidden" class="warehouse-product-id" name="warehouse_product_id_${rowIndex}" value="">`
             : '';
-        const warehouseField = invoiceStockMode
-            ? `<div class="invoice-warehouse-field"><select name="warehouse_id_${rowIndex}" class="form-control item-warehouse" aria-label="مخزن الصنف" disabled><option value="">اختر المنتج أولًا</option></select><small class="warehouse-availability-label">المتاح يظهر بعد اختيار المخزن</small></div>`
-            : '';
     div.innerHTML = `
         <span>${rowIndex + 1}</span>
         <div class="autocomplete-wrap">
-                <input type="text" name="item_name_${rowIndex}" class="form-control item-name-input" placeholder="${invoiceStockMode ? 'ابحث عن صنف أو رقم كرتونة' : 'اسم الصنف'}" autocomplete="off">
+                <input type="text" name="item_name_${rowIndex}" class="form-control item-name-input" placeholder="${invoiceStockMode ? 'ابحث عن اسم الصنف' : 'اسم الصنف'}" autocomplete="off">
                 ${stockFields}
             <div class="autocomplete-dropdown"></div>
         </div>
-        ${warehouseField}
         <input type="number" name="item_qty_${rowIndex}" class="form-control item-qty" min="0" step="any" placeholder="0" oninput="calcRow(this)">
         <input type="text" name="item_unit_${rowIndex}" class="unit-type-input item-unit" value="ق" readonly>
         <input type="number" name="item_price_${rowIndex}" class="form-control item-price" min="0" step="any" placeholder="0" oninput="calcRow(this); clearRowError(this);">
@@ -678,7 +597,6 @@ function bindAutocomplete(input) {
         const query = this.value.trim();
         if (invoiceStockMode) {
             wrap.querySelector('.warehouse-product-id').value = '';
-            setInvoiceWarehouseOptions(this.closest('.item-row'), [], '');
         }
 
         if (activeDropdown && activeDropdown !== dropdown) {
@@ -712,15 +630,14 @@ function bindAutocomplete(input) {
                         results.forEach(product => {
                             const option = document.createElement('div');
                             option.className = 'autocomplete-item';
-                            option.dataset.productId = product.product_id;
+                            option.dataset.productId = product.id;
                             option.dataset.itemName = product.item_name;
-                            option.dataset.cartonNumber = product.carton_number;
-                            option.dataset.warehouses = JSON.stringify(product.warehouses);
+                            option.dataset.unitPrice = product.unit_price;
                             const icon = document.createElement('span');
                             icon.className = 'item-icon';
                             icon.innerHTML = '<i class="fas fa-box"></i>';
                             const label = document.createElement('span');
-                            label.textContent = product.item_name + ' · ' + product.carton_number;
+                            label.textContent = product.item_name + ' · ' + Number(product.unit_price).toLocaleString('ar-EG');
                             option.append(icon, label);
                             option.addEventListener('mousedown', function(event) {
                                 event.preventDefault();
@@ -785,15 +702,10 @@ function selectInvoiceSuggestion(suggestion, input) {
     const row = input.closest('.item-row');
     const dropdown = input.closest('.autocomplete-wrap').querySelector('.autocomplete-dropdown');
     if (invoiceStockMode) {
-        const productId = suggestion.dataset.productId;
-        const productChanged = row.querySelector('.warehouse-product-id').value !== productId;
+        row.querySelector('.warehouse-product-id').value = suggestion.dataset.productId;
         input.value = suggestion.dataset.itemName;
-        row.querySelector('.warehouse-product-id').value = productId;
-        setInvoiceWarehouseOptions(row, JSON.parse(suggestion.dataset.warehouses || '[]'), '');
-        if (productChanged) {
-            row.querySelector('.item-price').value = '';
-            fetchItemPrice(suggestion.dataset.itemName, row, productId);
-        }
+        row.querySelector('.item-price').value = suggestion.dataset.unitPrice;
+        fetchItemPrice(suggestion.dataset.itemName, row, suggestion.dataset.productId);
     } else {
         const selectedName = suggestion.querySelector('span:last-child').textContent;
         input.value = selectedName;

@@ -93,8 +93,11 @@
                 <a href="{{ url_for('warehouse.dashboard') }}" class="nav-link {% if request.endpoint == 'warehouse.dashboard' %}active{% endif %}">
                     <span class="icon"><i class="fas fa-chart-pie"></i></span> لوحة المخازن
                 </a>
-                <a href="{{ url_for('warehouse.warehouse_list') }}" class="nav-link {% if request.endpoint.startswith('warehouse.warehouse_') and request.endpoint != 'warehouse.warehouse_daily_sales' %}active{% endif %}">
+                <a href="{{ url_for('warehouse.warehouse_list') }}" class="nav-link {% if request.endpoint.startswith('warehouse.warehouse_') and request.endpoint != 'warehouse.warehouse_daily_sales' and request.endpoint != 'warehouse.warehouse_sales' %}active{% endif %}">
                     <span class="icon"><i class="fas fa-warehouse"></i></span> المخازن والمنتجات
+                </a>
+                <a href="{{ url_for('warehouse.warehouse_sales') }}" class="nav-link {% if request.endpoint == 'warehouse.warehouse_sales' %}active{% endif %}">
+                    <span class="icon"><i class="fas fa-receipt"></i></span> مبيعات اليوم
                 </a>
                 {% if g.can_access_accounts %}
                 <a href="{{ url_for('dashboard') }}" class="nav-link">

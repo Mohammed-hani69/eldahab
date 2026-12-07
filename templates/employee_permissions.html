@@ -109,7 +109,7 @@
                     {% else %}
                     <p style="margin:0;color:var(--text-muted);font-size:0.82rem;">لا توجد مخازن متاحة لتعيينها.</p>
                     {% endif %}
-                    <p style="margin:12px 0 0;color:var(--text-muted);font-size:0.78rem;">يجب تفعيل صلاحية «نظام المخازن» من صلاحيات الصفحات حتى يتمكن الموظف من الدخول.</p>
+                    <p style="margin:12px 0 0;color:var(--text-muted);font-size:0.78rem;">الموظف يرى المخازن المحددة هنا فقط. يجب تفعيل «نظام المخازن» من صلاحيات الصفحات؛ وإلا فلن يتمكن من الدخول إلى أي مخزن.</p>
                 </div>
             </div>
             {% else %}
@@ -143,6 +143,15 @@
 
 {% block scripts %}
 <script>
+var warehousePagePermission = document.querySelector('input[name="permissions"][value="warehouse"]');
+var warehouseAccessInputs = document.querySelectorAll('input[name="warehouse_ids"]');
+function syncWarehouseAccessInputs() {
+    var enabled = warehousePagePermission && warehousePagePermission.checked;
+    warehouseAccessInputs.forEach(function(input) {
+        input.disabled = !enabled;
+    });
+}
+
 function toggleAll(state) {
     document.querySelectorAll('input[name="permissions"]').forEach(function(cb) {
         cb.checked = state;
@@ -152,6 +161,7 @@ function toggleAll(state) {
             label.style.background = state ? 'rgba(207,163,64,0.03)' : 'transparent';
         }
     });
+    syncWarehouseAccessInputs();
 }
 
 document.querySelectorAll('input[name="permissions"]').forEach(function(cb) {
@@ -170,6 +180,8 @@ document.querySelectorAll('input[name="permissions"]').forEach(function(cb) {
         label.style.borderColor = 'var(--gold)';
         label.style.background = 'rgba(207,163,64,0.03)';
     }
+    if (cb.value === 'warehouse') cb.addEventListener('change', syncWarehouseAccessInputs);
 });
+syncWarehouseAccessInputs();
 </script>
 {% endblock %}

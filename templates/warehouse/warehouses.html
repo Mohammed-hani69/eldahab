@@ -7,6 +7,7 @@
     <h1><i class="fa-solid fa-warehouse" style="margin-left:8px;"></i> المخازن</h1>
     <div class="page-header-actions">
         <a href="{{ url_for('warehouse.dashboard') }}" class="btn btn-ghost"><i class="fas fa-arrow-right" style="margin-left:6px;"></i> رجوع للرئيسية</a>
+        <a class="btn btn-ghost" href="{{ url_for('warehouse.warehouse_sales') }}"><i class="fa-solid fa-receipt"></i> مبيعات اليوم</a>
         {% if g.warehouse_user.is_admin %}
         <a class="btn btn-gold" href="{{ url_for('warehouse.warehouse_create') }}"><i class="fa-solid fa-plus"></i> إنشاء مخزن</a>
         {% endif %}
@@ -32,7 +33,6 @@
                 <span class="warehouse-card-new-count"><strong>{{ warehouse.stocks|length }}</strong><small>صنف</small></span>
             </a>
             <div class="warehouse-card-new-actions">
-                <a class="warehouse-card-new-sales" href="{{ url_for('warehouse.warehouse_daily_sales', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-receipt"></i><span>مبيعات اليوم</span></a>
                 {% if g.warehouse_user.is_admin %}
                 <div class="warehouse-card-new-controls">
                     <a class="warehouse-card-new-edit" href="{{ url_for('warehouse.warehouse_edit', warehouse_id=warehouse.id) }}" title="تعديل بيانات المخزن"><i class="fa-solid fa-pen"></i><span>تعديل</span></a>

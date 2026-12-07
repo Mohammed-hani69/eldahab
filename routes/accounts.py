@@ -28,6 +28,7 @@ from routes.warehouse import (
     WarehouseAccess,
     WarehouseUser,
     warehouse_bp,
+    migrate_warehouse_product_warehouse_scope,
 )
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -236,6 +237,7 @@ with app.app_context():
     db.create_all()
 
     def ensure_columns():
+        migrate_warehouse_product_warehouse_scope()
         inspector = db.inspect(db.engine)
         invoice_cols = {c['name'] for c in inspector.get_columns('invoices')}
         if 'payment_type' not in invoice_cols:
@@ -1410,23 +1412,15 @@ def invoices_list():
 def _invoice_stock_form_context(invoice=None):
     settings = WarehouseSalesInvoice.query.filter_by(invoice_id=invoice.id).first() if invoice else None
     stock_lines = {}
-    warehouse_options = {}
     if settings:
         stock_lines = {
             line.invoice_item_id: line
             for line in WarehouseSalesLine.query.filter_by(invoice_id=invoice.id).all()
         }
-        for item_id, line in stock_lines.items():
-            warehouse_options[item_id] = WarehouseStock.query.join(Warehouse).filter(
-                WarehouseStock.product_id == line.product_id,
-                Warehouse.is_active.is_(True),
-            ).order_by(Warehouse.name).all()
     return {
         'invoice_stock_mode': invoice is None or settings is not None,
         'warehouse_sales_invoice': settings,
         'warehouse_sales_lines': stock_lines,
-        'invoice_stock_warehouse_options': warehouse_options,
-        'show_warehouse_names': settings.show_warehouse_name if settings else False,
     }
 
 
@@ -1447,28 +1441,27 @@ def _invoice_stock_selection(form, indices, required):
             continue
 
         raw_product_id = form.get(f'warehouse_product_id_{index}', '').strip()
-        raw_warehouse_id = form.get(f'warehouse_id_{index}', '').strip()
-        if not raw_product_id.isdigit() or not raw_warehouse_id.isdigit():
-            return {}, f'اختر الصنف ومخزنه من القائمة: {item_name}'
+        if not raw_product_id.isdigit():
+            return {}, f'اختر الصنف من القائمة: {item_name}'
 
-        stock = WarehouseStock.query.join(Warehouse).filter(
-            WarehouseStock.product_id == int(raw_product_id),
-            WarehouseStock.warehouse_id == int(raw_warehouse_id),
-            Warehouse.is_active.is_(True),
-        ).first()
-        if not stock or stock.product.item_name != item_name:
-            return {}, f'الصنف أو المخزن المحدد غير صالح: {item_name}'
-        selected[index] = stock
+        product = db.session.get(WarehouseProduct, int(raw_product_id))
+        if not product or product.item_name != item_name:
+            return {}, f'الصنف المحدد غير صالح: {item_name}'
+        selected[index] = product
     return selected, None
 
 
-def _resolve_purchase_inventory_product(selection):
+def _resolve_purchase_inventory_product(selection, warehouse_id):
     if not isinstance(selection, dict) or not selection.get('new'):
         return selection
-    existing = WarehouseProduct.query.filter_by(carton_number=selection['carton_number']).first()
+    existing = WarehouseProduct.query.filter_by(
+        warehouse_id=warehouse_id,
+        carton_number=selection['carton_number'],
+    ).first()
     if existing:
         return existing
     product = WarehouseProduct(
+        warehouse_id=warehouse_id,
         carton_number=selection['carton_number'],
         item_name=selection['item_name'],
         carton_quantity=selection['carton_quantity'],
@@ -1490,17 +1483,17 @@ def _save_invoice_stock_links(invoice, show_warehouse_name, item_stock_pairs):
     else:
         settings.show_warehouse_name = show_warehouse_name
 
-    for invoice_item, stock in item_stock_pairs:
+    for invoice_item, product in item_stock_pairs:
         stock_quantity = invoice_item.quantity
         if invoice_item.unit_type == 'ك':
-            stock_quantity *= stock.product.carton_quantity
+            stock_quantity *= product.carton_quantity
         elif invoice_item.unit_type == 'د':
             stock_quantity *= 12
         db.session.add(WarehouseSalesLine(
             invoice_id=invoice.id,
             invoice_item_id=invoice_item.id,
-            warehouse_id=stock.warehouse_id,
-            product_id=stock.product_id,
+            warehouse_id=product.warehouse_id,
+            product_id=product.id,
             quantity=stock_quantity,
         ))
 
@@ -2847,7 +2840,7 @@ def _purchase_inventory_selection(form, indices, current_warehouse_id=None):
             continue
         raw_product_id = form.get(f'warehouse_product_id_{index}', '').strip()
         product = db.session.get(WarehouseProduct, int(raw_product_id)) if raw_product_id.isdigit() else None
-        if product and product.item_name == item_name:
+        if product and product.warehouse_id == warehouse.id and product.item_name == item_name:
             selected_products[index] = product
             continue
 
@@ -2868,10 +2861,13 @@ def _purchase_inventory_selection(form, indices, current_warehouse_id=None):
         elif unit_price < 0:
             missing_items.append(item_name + ' (سعر القطعة غير صالح)')
         else:
-            existing_product = WarehouseProduct.query.filter_by(carton_number=carton_number).first()
+            existing_product = WarehouseProduct.query.filter_by(
+                warehouse_id=warehouse.id,
+                carton_number=carton_number,
+            ).first()
             if existing_product:
                 if existing_product.item_name != item_name:
-                    missing_items.append(item_name + ' (رقم الكرتونة مسجل لصنف آخر)')
+                    missing_items.append(item_name + ' (رقم الكرتونة مسجل لصنف آخر في المخزن المحدد)')
                 else:
                     selected_products[index] = existing_product
             else:
@@ -2972,7 +2968,7 @@ def purchase_add():
             total += item_total
             product_selection = inventory_products.get(i)
             if product_selection:
-                product = _resolve_purchase_inventory_product(product_selection)
+                product = _resolve_purchase_inventory_product(product_selection, inventory_warehouse.id)
                 db.session.flush()
                 inventory_items.append((item, product))
         record_purchase_receipt(p, inventory_warehouse.id, None, inventory_items, session.get('user_id'))
@@ -3214,7 +3210,7 @@ def purchase_edit(purchase_id):
             total += item_total
             product_selection = inventory_products.get(i)
             if product_selection:
-                product = _resolve_purchase_inventory_product(product_selection)
+                product = _resolve_purchase_inventory_product(product_selection, inventory_warehouse.id)
                 db.session.flush()
                 inventory_items.append((item, product))
         if receipt:
@@ -3672,9 +3668,12 @@ def api_search_items():
 @login_required
 def api_warehouse_products():
     q = request.args.get('q', '').strip()
-    if not q:
+    raw_warehouse_id = request.args.get('warehouse_id', '').strip()
+    if not q or not raw_warehouse_id.isdigit():
         return jsonify([])
+    warehouse_id = int(raw_warehouse_id)
     products = WarehouseProduct.query.filter(
+        WarehouseProduct.warehouse_id == warehouse_id,
         WarehouseProduct.item_name.like(f'%{q}%')
         | WarehouseProduct.carton_number.like(f'%{q}%')
     ).order_by(WarehouseProduct.item_name).limit(15).all()
@@ -3693,30 +3692,22 @@ def api_invoice_stock_products():
     query = request.args.get('q', '').strip()
     if not query:
         return jsonify([])
-    rows = db.session.query(WarehouseProduct, WarehouseStock, Warehouse).join(
-        WarehouseStock, WarehouseStock.product_id == WarehouseProduct.id
-    ).join(
-        Warehouse, Warehouse.id == WarehouseStock.warehouse_id
+    products = WarehouseProduct.query.join(
+        Warehouse, Warehouse.id == WarehouseProduct.warehouse_id
     ).filter(
         Warehouse.is_active.is_(True),
         (WarehouseProduct.item_name.like(f'%{query}%')
          | WarehouseProduct.carton_number.like(f'%{query}%'))
-    ).order_by(WarehouseProduct.item_name, Warehouse.name).limit(60).all()
-    products = {}
-    for product, stock, warehouse in rows:
-        item = products.setdefault(product.id, {
-            'product_id': product.id,
-            'carton_number': product.carton_number,
+    ).order_by(WarehouseProduct.item_name, WarehouseProduct.unit_price, WarehouseProduct.id).limit(100).all()
+    suggestions = {}
+    for product in products:
+        key = (product.item_name, product.unit_price)
+        suggestions.setdefault(key, {
+            'id': product.id,
             'item_name': product.item_name,
             'unit_price': product.unit_price,
-            'warehouses': [],
         })
-        item['warehouses'].append({
-            'warehouse_id': warehouse.id,
-            'warehouse_name': warehouse.name,
-            'available_quantity': stock.quantity,
-        })
-    return jsonify(list(products.values()))
+    return jsonify(list(suggestions.values()))
 
 
 @app.route('/api/search-customers')
@@ -3947,5 +3938,3 @@ def api_check_lock():
         'held_by': lock_user.full_name or lock_user.username,
         'held_at': lock.locked_at.strftime('%H:%M')
     })
-
-

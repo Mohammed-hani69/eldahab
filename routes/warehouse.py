@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import secrets
 import unicodedata
@@ -179,9 +180,13 @@ class WarehouseAccess(db.Model):
 
 class WarehouseProduct(db.Model):
 	__tablename__ = 'warehouse_products'
+	__table_args__ = (
+		db.UniqueConstraint('warehouse_id', 'carton_number', name='uq_warehouse_product_warehouse_carton'),
+	)
 
 	id = db.Column(db.Integer, primary_key=True)
-	carton_number = db.Column(db.String(120), unique=True, nullable=False)
+	warehouse_id = db.Column(db.Integer, db.ForeignKey('warehouses.id'), nullable=True)
+	carton_number = db.Column(db.String(120), nullable=False)
 	item_name = db.Column(db.String(300), nullable=False)
 	carton_quantity = db.Column(db.Integer, nullable=False)
 	unit_price = db.Column(db.Float, nullable=False, default=0)
@@ -317,28 +322,175 @@ class WarehouseSalesLine(db.Model):
 	deducting_user = db.relationship('WarehouseUser')
 
 
-def confirm_sales_deduction(sales_line, warehouse_user):
+def migrate_warehouse_product_warehouse_scope():
+	if db.engine.dialect.name != 'sqlite':
+		return
+
+	inspector = db.inspect(db.engine)
+	product_columns = {column['name'] for column in inspector.get_columns('warehouse_products')}
+	if 'warehouse_id' in product_columns:
+		scoped_uniques = [
+			unique['column_names']
+			for unique in inspector.get_unique_constraints('warehouse_products')
+		]
+		scoped_uniques.extend(
+			index['column_names']
+			for index in inspector.get_indexes('warehouse_products')
+			if index.get('unique')
+		)
+		if not any(set(columns) == {'warehouse_id', 'carton_number'} for columns in scoped_uniques):
+			with db.engine.begin() as connection:
+				connection.exec_driver_sql(
+					'CREATE UNIQUE INDEX uq_warehouse_product_warehouse_carton '
+					'ON warehouse_products (warehouse_id, carton_number)'
+				)
+		return
+
+	reference_tables = (
+		'warehouse_stocks',
+		'warehouse_stock_movements',
+		'warehouse_purchase_lines',
+		'warehouse_sales_lines',
+	)
+
+	with db.engine.connect() as connection:
+		connection.exec_driver_sql('PRAGMA foreign_keys=OFF')
+		connection.commit()
+		transaction = connection.begin()
+		try:
+			products = connection.execute(db.text(
+				'SELECT id, carton_number, item_name, carton_quantity, unit_price, created_at, updated_at '
+				'FROM warehouse_products ORDER BY id'
+			)).mappings().all()
+			product_warehouses = {product['id']: set() for product in products}
+			for table in reference_tables:
+				for row in connection.execute(db.text(
+					f'SELECT product_id, warehouse_id FROM {table}'
+				)).mappings():
+					if row['product_id'] in product_warehouses:
+						product_warehouses[row['product_id']].add(row['warehouse_id'])
+
+			transfer_rows = connection.execute(db.text(
+				'SELECT lines.id, lines.product_id, transfers.from_warehouse_id '
+				'FROM warehouse_transfer_lines AS lines '
+				'JOIN warehouse_transfers AS transfers ON transfers.id = lines.transfer_id'
+			)).mappings().all()
+			for row in transfer_rows:
+				if row['product_id'] in product_warehouses:
+					product_warehouses[row['product_id']].add(row['from_warehouse_id'])
+
+			next_id = max((product['id'] for product in products), default=0) + 1
+			scoped_product_ids = {}
+			migrated_products = []
+			for product in products:
+				warehouse_ids = sorted(product_warehouses[product['id']])
+				if not warehouse_ids:
+					migrated_products.append({**product, 'warehouse_id': None})
+					scoped_product_ids[(product['id'], None)] = product['id']
+					continue
+
+				for index, warehouse_id in enumerate(warehouse_ids):
+					product_id = product['id'] if index == 0 else next_id
+					if index:
+						next_id += 1
+					scoped_product_ids[(product['id'], warehouse_id)] = product_id
+					migrated_products.append({
+						**product,
+						'id': product_id,
+						'warehouse_id': warehouse_id,
+					})
+
+			connection.exec_driver_sql(
+				'CREATE TABLE warehouse_products_new ('
+				'id INTEGER NOT NULL PRIMARY KEY, '
+				'warehouse_id INTEGER REFERENCES warehouses(id), '
+				'carton_number VARCHAR(120) NOT NULL, '
+				'item_name VARCHAR(300) NOT NULL, '
+				'carton_quantity INTEGER NOT NULL, '
+				'unit_price FLOAT NOT NULL, '
+				'created_at DATETIME NOT NULL, '
+				'updated_at DATETIME NOT NULL'
+				')'
+			)
+			connection.execute(db.text(
+				'INSERT INTO warehouse_products_new '
+				'(id, warehouse_id, carton_number, item_name, carton_quantity, unit_price, created_at, updated_at) '
+				'VALUES (:id, :warehouse_id, :carton_number, :item_name, :carton_quantity, :unit_price, :created_at, :updated_at)'
+			), migrated_products)
+
+			for table in reference_tables:
+				for (old_product_id, warehouse_id), new_product_id in scoped_product_ids.items():
+					if warehouse_id is not None:
+						connection.execute(db.text(
+							f'UPDATE {table} SET product_id = :new_id '
+							'WHERE product_id = :old_id AND warehouse_id = :warehouse_id'
+						), {
+							'new_id': new_product_id,
+							'old_id': old_product_id,
+							'warehouse_id': warehouse_id,
+						})
+
+			for row in transfer_rows:
+				new_product_id = scoped_product_ids.get((row['product_id'], row['from_warehouse_id']))
+				if new_product_id is not None:
+					connection.execute(db.text(
+						'UPDATE warehouse_transfer_lines SET product_id = :product_id WHERE id = :line_id'
+					), {'product_id': new_product_id, 'line_id': row['id']})
+
+			connection.exec_driver_sql('DROP TABLE warehouse_products')
+			connection.exec_driver_sql(
+				'ALTER TABLE warehouse_products_new RENAME TO warehouse_products'
+			)
+			connection.exec_driver_sql(
+				'CREATE UNIQUE INDEX uq_warehouse_product_warehouse_carton '
+				'ON warehouse_products (warehouse_id, carton_number)'
+			)
+			foreign_key_errors = connection.exec_driver_sql('PRAGMA foreign_key_check').fetchall()
+			if foreign_key_errors:
+				raise RuntimeError(
+					'Warehouse product migration produced foreign-key errors: '
+					+ repr(foreign_key_errors[:10])
+				)
+			transaction.commit()
+		except Exception:
+			transaction.rollback()
+			raise
+		finally:
+			connection.exec_driver_sql('PRAGMA foreign_keys=ON')
+			connection.commit()
+
+
+def confirm_sales_deduction(sales_line, warehouse_user, warehouse_id, product_id):
 	if sales_line.deducted:
 		return 'تم خصم هذا الصنف مسبقًا.'
 
-	stock = WarehouseStock.query.filter_by(
-		warehouse_id=sales_line.warehouse_id,
-		product_id=sales_line.product_id,
-	).first()
+	product = db.session.get(WarehouseProduct, product_id)
+	if not product or product.warehouse_id != warehouse_id or product.item_name != sales_line.invoice_item.item_name:
+		return 'الصنف المحدد لا يطابق المنتج المباع.'
+	stock = WarehouseStock.query.filter_by(warehouse_id=warehouse_id, product_id=product.id).first()
 	if stock is None:
 		return 'لا يوجد رصيد لهذا الصنف في المخزن المحدد.'
-	if stock.quantity < sales_line.quantity:
+
+	quantity = sales_line.invoice_item.quantity
+	if sales_line.invoice_item.unit_type == 'ك':
+		quantity *= product.carton_quantity
+	elif sales_line.invoice_item.unit_type == 'د':
+		quantity *= 12
+	if stock.quantity < quantity:
 		return 'رصيد المخزن غير كافٍ لتأكيد خصم هذا الصنف.'
 
-	stock.quantity -= sales_line.quantity
+	stock.quantity -= quantity
+	sales_line.warehouse_id = warehouse_id
+	sales_line.product_id = product.id
+	sales_line.quantity = quantity
 	sales_line.deducted = True
 	sales_line.deducted_at = datetime.utcnow()
 	sales_line.deducted_by = warehouse_user.id
 	db.session.add(WarehouseStockMovement(
-		warehouse_id=sales_line.warehouse_id,
-		product_id=sales_line.product_id,
+		warehouse_id=warehouse_id,
+		product_id=product.id,
 		warehouse_user_id=warehouse_user.id,
-		quantity_delta=-sales_line.quantity,
+		quantity_delta=-quantity,
 		movement_type='sales_deduction',
 		note=f'خصم يدوي لفاتورة {sales_line.invoice.invoice_number}',
 		reference_type='invoice',
@@ -650,7 +802,9 @@ def _render_warehouse_detail(warehouse, import_result=None):
 	recent_movements = WarehouseStockMovement.query.filter_by(
 		warehouse_id=warehouse.id
 	).order_by(WarehouseStockMovement.created_at.desc(), WarehouseStockMovement.id.desc()).limit(30).all()
-	products = WarehouseProduct.query.order_by(WarehouseProduct.item_name).all()
+	products = WarehouseProduct.query.filter_by(
+		warehouse_id=warehouse.id,
+	).order_by(WarehouseProduct.item_name).all()
 	destination_query = Warehouse.query.filter(
 		Warehouse.id != warehouse.id,
 		Warehouse.is_active.is_(True),
@@ -777,25 +931,25 @@ def warehouse_product_import_confirm(warehouse_id):
 			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة مكرر في هذا الملف'})
 			continue
 		existing_codes.add(carton_number)
-		product = WarehouseProduct.query.filter_by(carton_number=carton_number).first()
-		if product and WarehouseStock.query.filter_by(warehouse_id=warehouse.id, product_id=product.id).first():
+		product = WarehouseProduct.query.filter_by(
+			warehouse_id=warehouse.id,
+			carton_number=carton_number,
+		).first()
+		if product:
 			skipped_rows.append({'row': row['row'], 'reason': 'الصنف موجود بالفعل في هذا المخزن'})
-			continue
-		if product and (product.item_name != row['item_name'] or product.carton_quantity != row['carton_quantity']):
-			skipped_rows.append({'row': row['row'], 'reason': 'رقم الكرتونة مرتبط ببيانات منتج مختلفة'})
 			continue
 
 		try:
 			with db.session.begin_nested():
-				if product is None:
-					product = WarehouseProduct(
-						carton_number=carton_number,
-						item_name=row['item_name'],
-						carton_quantity=row['carton_quantity'],
-						unit_price=row['unit_price'],
-					)
-					db.session.add(product)
-					db.session.flush()
+				product = WarehouseProduct(
+					warehouse_id=warehouse.id,
+					carton_number=carton_number,
+					item_name=row['item_name'],
+					carton_quantity=row['carton_quantity'],
+					unit_price=row['unit_price'],
+				)
+				db.session.add(product)
+				db.session.flush()
 				db.session.add(WarehouseStock(
 					warehouse_id=warehouse.id,
 					product_id=product.id,
@@ -838,7 +992,9 @@ def warehouse_product_import_confirm(warehouse_id):
 @warehouse_admin_required
 def warehouse_product_add(warehouse_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
-	products = WarehouseProduct.query.order_by(WarehouseProduct.item_name).all()
+	products = WarehouseProduct.query.filter_by(
+		warehouse_id=warehouse.id,
+	).order_by(WarehouseProduct.item_name).all()
 	if not warehouse.is_active:
 		flash('لا يمكن إضافة منتجات إلى مخزن متوقف', 'danger')
 		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
@@ -854,7 +1010,7 @@ def warehouse_product_add(warehouse_id):
 			flash('رصيد البداية يجب أن يكون صفرًا أو أكثر', 'danger')
 		elif product_id:
 			product = db.session.get(WarehouseProduct, int(product_id)) if product_id.isdigit() else None
-			if not product:
+			if not product or product.warehouse_id != warehouse.id:
 				flash('الصنف المحدد غير موجود', 'danger')
 			elif WarehouseStock.query.filter_by(warehouse_id=warehouse.id, product_id=product.id).first():
 				flash('هذا الصنف موجود بالفعل في المخزن', 'danger')
@@ -878,21 +1034,30 @@ def warehouse_product_add(warehouse_id):
 				flash('كمية الكرتونة يجب أن تكون أكبر من صفر', 'danger')
 			elif unit_price < 0:
 				flash('السعر يجب أن يكون صفرًا أو أكثر', 'danger')
-			elif WarehouseProduct.query.filter_by(carton_number=carton_number).first():
-				flash('رقم الكرتونة مسجل بالفعل. استخدم اختيار الصنف الموجود لإضافته لهذا المخزن', 'danger')
+			elif WarehouseProduct.query.filter_by(
+				warehouse_id=warehouse.id,
+				carton_number=carton_number,
+			).first():
+				flash('رقم الكرتونة مسجل بالفعل في هذا المخزن. استخدم اختيار الصنف الموجود', 'danger')
 			else:
 				product = WarehouseProduct(
+					warehouse_id=warehouse.id,
 					carton_number=carton_number,
 					item_name=item_name,
 					carton_quantity=carton_quantity,
 					unit_price=unit_price,
 				)
-				db.session.add(product)
-				db.session.flush()
-				_create_warehouse_stock(warehouse, product, opening_quantity, g.warehouse_user, 'رصيد بداية')
-				db.session.commit()
-				flash('تم إنشاء الصنف وإضافته إلى المخزن', 'success')
-				return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+				try:
+					db.session.add(product)
+					db.session.flush()
+					_create_warehouse_stock(warehouse, product, opening_quantity, g.warehouse_user, 'رصيد بداية')
+					db.session.commit()
+				except IntegrityError:
+					db.session.rollback()
+					flash('رقم الكرتونة مسجل بالفعل في هذا المخزن', 'danger')
+				else:
+					flash('تم إنشاء الصنف وإضافته إلى المخزن', 'success')
+					return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
 
 	return render_template('warehouse/product_form.html', warehouse=warehouse, products=products)
 
@@ -901,9 +1066,12 @@ def warehouse_product_add(warehouse_id):
 @warehouse_login_required
 def warehouse_product_search():
 	query = request.args.get('q', '').strip()
-	if not query:
+	raw_warehouse_id = request.args.get('warehouse_id', '').strip()
+	if not query or not raw_warehouse_id.isdigit():
 		return jsonify([])
+	warehouse = _warehouse_for_current_user(int(raw_warehouse_id))
 	products = WarehouseProduct.query.filter(
+		WarehouseProduct.warehouse_id == warehouse.id,
 		WarehouseProduct.item_name.like(f'%{query}%')
 		| WarehouseProduct.carton_number.like(f'%{query}%')
 	).order_by(WarehouseProduct.item_name).limit(15).all()
@@ -978,60 +1146,85 @@ def warehouse_transfer_create(source_warehouse_id):
 		flash('أدخل كمية لصنف واحد على الأقل', 'danger')
 		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
 
-	transfer = WarehouseTransfer(
-		transfer_number=_next_transfer_number(),
-		from_warehouse_id=source.id,
-		to_warehouse_id=destination.id,
-		warehouse_user_id=g.warehouse_user.id,
-		note=request.form.get('note', '').strip() or None,
-	)
-	db.session.add(transfer)
-	db.session.flush()
-
-	for source_stock, quantity in transfer_items:
-		destination_stock = WarehouseStock.query.filter_by(
-			warehouse_id=destination.id,
-			product_id=source_stock.product_id,
-		).first()
-		if destination_stock is None:
-			destination_stock = WarehouseStock(
-				warehouse_id=destination.id,
-				product_id=source_stock.product_id,
-				quantity=0,
-			)
-			db.session.add(destination_stock)
-			db.session.flush()
-
-		source_stock.quantity -= quantity
-		destination_stock.quantity += quantity
-		db.session.add(WarehouseTransferLine(
-			transfer_id=transfer.id,
-			product_id=source_stock.product_id,
-			quantity=quantity,
-		))
-		note = f'ترحيل {transfer.transfer_number} من {source.name} إلى {destination.name}'
-		db.session.add(WarehouseStockMovement(
-			warehouse_id=source.id,
-			product_id=source_stock.product_id,
-			warehouse_user_id=g.warehouse_user.id,
-			quantity_delta=-quantity,
-			movement_type='warehouse_transfer_out',
-			note=note,
-			reference_type='warehouse_transfer',
-			reference_id=transfer.id,
-		))
-		db.session.add(WarehouseStockMovement(
-			warehouse_id=destination.id,
-			product_id=source_stock.product_id,
-			warehouse_user_id=g.warehouse_user.id,
-			quantity_delta=quantity,
-			movement_type='warehouse_transfer_in',
-			note=note,
-			reference_type='warehouse_transfer',
-			reference_id=transfer.id,
-		))
-
 	try:
+		transfer = WarehouseTransfer(
+			transfer_number=_next_transfer_number(),
+			from_warehouse_id=source.id,
+			to_warehouse_id=destination.id,
+			warehouse_user_id=g.warehouse_user.id,
+			note=request.form.get('note', '').strip() or None,
+		)
+		db.session.add(transfer)
+		db.session.flush()
+
+		for source_stock, quantity in transfer_items:
+			destination_product = WarehouseProduct.query.filter_by(
+				warehouse_id=destination.id,
+				carton_number=source_stock.product.carton_number,
+			).first()
+			if destination_product and (
+				destination_product.item_name != source_stock.product.item_name
+				or destination_product.carton_quantity != source_stock.product.carton_quantity
+			):
+				db.session.rollback()
+				flash(
+					f'رقم الكرتونة {source_stock.product.carton_number} مرتبط بصنف مختلف في مخزن الوجهة',
+					'danger',
+				)
+				return redirect(url_for('warehouse.warehouse_detail', warehouse_id=source.id))
+			if destination_product is None:
+				destination_product = WarehouseProduct(
+					warehouse_id=destination.id,
+					carton_number=source_stock.product.carton_number,
+					item_name=source_stock.product.item_name,
+					carton_quantity=source_stock.product.carton_quantity,
+					unit_price=source_stock.product.unit_price,
+				)
+				db.session.add(destination_product)
+				db.session.flush()
+
+			destination_stock = WarehouseStock.query.filter_by(
+				warehouse_id=destination.id,
+				product_id=destination_product.id,
+			).first()
+			if destination_stock is None:
+				destination_stock = WarehouseStock(
+					warehouse_id=destination.id,
+					product_id=destination_product.id,
+					quantity=0,
+				)
+				db.session.add(destination_stock)
+				db.session.flush()
+
+			source_stock.quantity -= quantity
+			destination_stock.quantity += quantity
+			db.session.add(WarehouseTransferLine(
+				transfer_id=transfer.id,
+				product_id=source_stock.product_id,
+				quantity=quantity,
+			))
+			note = f'ترحيل {transfer.transfer_number} من {source.name} إلى {destination.name}'
+			db.session.add(WarehouseStockMovement(
+				warehouse_id=source.id,
+				product_id=source_stock.product_id,
+				warehouse_user_id=g.warehouse_user.id,
+				quantity_delta=-quantity,
+				movement_type='warehouse_transfer_out',
+				note=note,
+				reference_type='warehouse_transfer',
+				reference_id=transfer.id,
+			))
+			db.session.add(WarehouseStockMovement(
+				warehouse_id=destination.id,
+				product_id=destination_product.id,
+				warehouse_user_id=g.warehouse_user.id,
+				quantity_delta=quantity,
+				movement_type='warehouse_transfer_in',
+				note=note,
+				reference_type='warehouse_transfer',
+				reference_id=transfer.id,
+			))
+
 		db.session.commit()
 	except SQLAlchemyError:
 		db.session.rollback()
@@ -1052,11 +1245,11 @@ def warehouse_stock_adjust(warehouse_id, stock_id):
 		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
 	try:
 		quantity = float(request.form.get('quantity', '0') or 0)
-	except (TypeError, ValueError):
+	except (TypeError, ValueError, OverflowError):
 		quantity = 0
 	direction = request.form.get('direction', '')
 	note = request.form.get('note', '').strip()
-	if quantity <= 0 or direction not in ('add', 'remove') or not note:
+	if not math.isfinite(quantity) or quantity <= 0 or direction not in ('add', 'remove') or not note:
 		flash('أدخل كمية صحيحة وسبب التسوية', 'danger')
 		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
 
@@ -1096,13 +1289,14 @@ def warehouse_product_edit(warehouse_id, stock_id):
 			carton_quantity = 0
 			unit_price = -1
 		duplicate = WarehouseProduct.query.filter(
+			WarehouseProduct.warehouse_id == warehouse.id,
 			WarehouseProduct.carton_number == carton_number,
 			WarehouseProduct.id != product.id,
 		).first()
 		if not carton_number or not item_name:
 			flash('رقم الكرتونة واسم الصنف مطلوبان', 'danger')
 		elif duplicate:
-			flash('رقم الكرتونة مستخدم لصنف آخر', 'danger')
+			flash('رقم الكرتونة مستخدم لصنف آخر في هذا المخزن', 'danger')
 		elif carton_quantity <= 0:
 			flash('كمية الكرتونة يجب أن تكون أكبر من صفر', 'danger')
 		elif unit_price < 0:
@@ -1119,10 +1313,9 @@ def warehouse_product_edit(warehouse_id, stock_id):
 	return render_template('warehouse/product_edit.html', warehouse=warehouse, product=product)
 
 
-@warehouse_bp.route('/warehouses/<int:warehouse_id>/sales')
+@warehouse_bp.route('/sales')
 @warehouse_login_required
-def warehouse_daily_sales(warehouse_id):
-	warehouse = _warehouse_for_current_user(warehouse_id)
+def warehouse_sales():
 	selected_date_text = request.args.get('date', '').strip()
 	try:
 		if selected_date_text:
@@ -1132,30 +1325,62 @@ def warehouse_daily_sales(warehouse_id):
 	except ValueError:
 		selected_date = (datetime.utcnow() + timedelta(hours=2)).date()
 
-	all_lines = WarehouseSalesLine.query.filter_by(warehouse_id=warehouse.id).all()
-	lines = [
-		line for line in all_lines
-		if (line.invoice.date + timedelta(hours=2)).date() == selected_date
-	]
+	start_time = datetime.combine(selected_date, datetime.min.time()) - timedelta(hours=2)
+	end_time = start_time + timedelta(days=1)
+	lines = WarehouseSalesLine.query.join(Invoice).filter(
+		Invoice.date >= start_time,
+		Invoice.date < end_time,
+	).all()
 	lines.sort(key=lambda line: (line.invoice.date, line.id), reverse=True)
+	warehouse_query = Warehouse.query.filter_by(is_active=True)
+	if not g.current_user.is_admin:
+		warehouse_query = warehouse_query.join(WarehouseAccess).filter(
+			WarehouseAccess.user_id == g.current_user.id
+		)
+	accessible_warehouse_ids = {warehouse.id for warehouse in warehouse_query.all()}
+	stock_options = {}
+	for line in lines:
+		query = WarehouseStock.query.join(WarehouseProduct).join(Warehouse).filter(
+			Warehouse.is_active.is_(True),
+			WarehouseProduct.item_name == line.invoice_item.item_name,
+		)
+		if not g.current_user.is_admin:
+			query = query.filter(Warehouse.id.in_(accessible_warehouse_ids))
+		stock_options[line.id] = query.order_by(Warehouse.name, WarehouseProduct.carton_number).all()
 	return render_template(
 		'warehouse/daily_sales.html',
-		warehouse=warehouse,
 		selected_date=selected_date,
 		lines=lines,
+		stock_options=stock_options,
 	)
+
+
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/sales')
+@warehouse_login_required
+def warehouse_daily_sales(warehouse_id):
+	_warehouse_for_current_user(warehouse_id)
+	return redirect(url_for('warehouse.warehouse_sales', date=request.args.get('date', '')))
 
 
 @warehouse_bp.route('/sales-lines/<int:sales_line_id>/confirm-deduct', methods=['POST'])
 @warehouse_login_required
 def warehouse_confirm_sales_deduction(sales_line_id):
 	sales_line = WarehouseSalesLine.query.get_or_404(sales_line_id)
-	_warehouse_for_current_user(sales_line.warehouse_id)
-	if sales_line.warehouse_id != int(request.form.get('warehouse_id', 0) or 0):
-		flash('بيانات الخصم لا تطابق المخزن المحدد', 'danger')
-		return redirect(url_for('warehouse.warehouse_daily_sales', warehouse_id=sales_line.warehouse_id))
+	selection = request.form.get('stock_selection', '').split(':', 1)
+	if len(selection) != 2 or not all(value.isdigit() for value in selection):
+		flash('اختر المخزن والصنف المراد الخصم منهما', 'danger')
+		return redirect(url_for('warehouse.warehouse_sales', date=request.form.get('date', '')))
+	warehouse = _warehouse_for_current_user(int(selection[0]))
+	if not warehouse.is_active:
+		flash('لا يمكن الخصم من مخزن متوقف', 'danger')
+		return redirect(url_for('warehouse.warehouse_sales', date=request.form.get('date', '')))
 
-	error = confirm_sales_deduction(sales_line, g.warehouse_user)
+	error = confirm_sales_deduction(
+		sales_line,
+		g.warehouse_user,
+		warehouse.id,
+		int(selection[1]),
+	)
 	if error:
 		flash(error, 'danger')
 	else:
@@ -1164,9 +1389,9 @@ def warehouse_confirm_sales_deduction(sales_line_id):
 		except SQLAlchemyError:
 			db.session.rollback()
 			flash('تعذر تأكيد خصم الصنف', 'danger')
-			return redirect(url_for('warehouse.warehouse_daily_sales', warehouse_id=sales_line.warehouse_id))
+			return redirect(url_for('warehouse.warehouse_sales', date=request.form.get('date', '')))
 		flash('تم الخصم بنجاح', 'success')
-	return redirect(url_for('warehouse.warehouse_daily_sales', warehouse_id=sales_line.warehouse_id))
+	return redirect(url_for('warehouse.warehouse_sales', date=request.form.get('date', '')))
 
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/archive', methods=['POST'])

@@ -617,8 +617,10 @@ function bindAutocomplete(input) {
 
         clearTimeout(searchTimeout);
         searchTimeout = setTimeout(function() {
+            const warehouseSelect = document.getElementById('warehouseId');
+            const warehouseId = warehouseSelect ? warehouseSelect.value : '';
             const searchUrl = purchaseInventoryMode
-                ? '/api/warehouse-products?q=' + encodeURIComponent(query)
+                ? '/api/warehouse-products?q=' + encodeURIComponent(query) + '&warehouse_id=' + encodeURIComponent(warehouseId)
                 : '/api/search-items?q=' + encodeURIComponent(query);
             fetch(searchUrl)
                 .then(r => r.json())
@@ -743,6 +745,17 @@ function fetchItemPrice(name, row) {
 document.querySelectorAll('.item-name-input').forEach(input => {
     bindAutocomplete(input);
 });
+const purchaseWarehouseSelect = document.getElementById('warehouseId');
+if (purchaseInventoryMode && purchaseWarehouseSelect) {
+    purchaseWarehouseSelect.addEventListener('change', function() {
+        document.querySelectorAll('#itemsBody .item-row').forEach(row => {
+            const productId = row.querySelector('.warehouse-product-id');
+            const productCode = row.querySelector('.warehouse-product-code');
+            if (productId) productId.value = '';
+            if (productCode) productCode.textContent = 'اختر الصنف من القائمة';
+        });
+    });
+}
 document.querySelectorAll('#itemsBody .item-row').forEach(row => {
     bindTabNavigation(row);
 });

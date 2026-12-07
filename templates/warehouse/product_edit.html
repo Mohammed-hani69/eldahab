@@ -4,7 +4,7 @@
 {% block content %}
 <section class="access-panel">
     <h1>تعديل بيانات الصنف</h1>
-    <p class="access-note">تعديل الاسم أو السعر لا يغير رصيد الصنف في أي مخزن.</p>
+    <p class="access-note">تعديل بيانات الصنف في هذا المخزن لا يغير أرصدة المخازن الأخرى.</p>
     <form method="POST" class="access-form">
         <label>رقم الكرتونة<input type="text" name="carton_number" maxlength="120" value="{{ product.carton_number }}" required></label>
         <label>اسم الصنف<input type="text" name="item_name" maxlength="300" value="{{ product.item_name }}" required></label>
