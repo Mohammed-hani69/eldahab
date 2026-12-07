@@ -169,7 +169,7 @@
                                 {% if warehouse_required %}
                                 {% set product_link = purchase_product_links.get(item.id) %}
                                 <input type="hidden" class="warehouse-product-id" name="warehouse_product_id_{{ loop.index0 }}" value="{{ product_link.product_id if product_link else '' }}">
-                                <small class="warehouse-product-code">{{ 'رقم الكرتونة: ' ~ product_link.product.carton_number if product_link else 'اختر الصنف من القائمة' }}</small>
+                                <small class="warehouse-product-code">{{ 'رقم الكرتونة: ' ~ product_link.product.carton_number if product_link else 'اختر صنفًا موجودًا أو أضف صنفًا جديدًا' }}</small>
                                 <div class="new-purchase-product-fields" hidden>
                                     <input type="text" name="new_carton_number_{{ loop.index0 }}" class="form-control" placeholder="رقم الكرتونة">
                                     <input type="number" name="new_carton_quantity_{{ loop.index0 }}" class="form-control" min="1" step="1" placeholder="قطع بالكرتونة">
@@ -201,7 +201,7 @@
                                 <input type="text" name="item_name_0" class="form-control item-name-input" placeholder="{{ 'ابحث بالاسم أو رقم الكرتونة' if warehouse_required else 'اسم الصنف' }}" autocomplete="off">
                                 {% if warehouse_required %}
                                 <input type="hidden" class="warehouse-product-id" name="warehouse_product_id_0" value="">
-                                <small class="warehouse-product-code">اختر الصنف من القائمة</small>
+                                <small class="warehouse-product-code">اختر صنفًا موجودًا أو أضف صنفًا جديدًا</small>
                                 <div class="new-purchase-product-fields" hidden>
                                     <input type="text" name="new_carton_number_0" class="form-control" placeholder="رقم الكرتونة">
                                     <input type="number" name="new_carton_quantity_0" class="form-control" min="1" step="1" placeholder="قطع بالكرتونة">
@@ -512,7 +512,7 @@ function addRow(focusField) {
     div.className = 'item-row';
     div.dataset.index = rowIndex;
     const inventoryFields = purchaseInventoryMode
-        ? `<input type="hidden" class="warehouse-product-id" name="warehouse_product_id_${rowIndex}" value=""><small class="warehouse-product-code">اختر الصنف من القائمة</small><div class="new-purchase-product-fields" hidden><input type="text" name="new_carton_number_${rowIndex}" class="form-control" placeholder="رقم الكرتونة"><input type="number" name="new_carton_quantity_${rowIndex}" class="form-control" min="1" step="1" placeholder="قطع بالكرتونة"><input type="number" name="new_unit_price_${rowIndex}" class="form-control" min="0" step="any" placeholder="سعر القطعة"></div>`
+        ? `<input type="hidden" class="warehouse-product-id" name="warehouse_product_id_${rowIndex}" value=""><small class="warehouse-product-code">اختر صنفًا موجودًا أو أضف صنفًا جديدًا</small><div class="new-purchase-product-fields" hidden><input type="text" name="new_carton_number_${rowIndex}" class="form-control" placeholder="رقم الكرتونة"><input type="number" name="new_carton_quantity_${rowIndex}" class="form-control" min="1" step="1" placeholder="قطع بالكرتونة"><input type="number" name="new_unit_price_${rowIndex}" class="form-control" min="0" step="any" placeholder="سعر القطعة"></div>`
         : '';
     const inventoryWarehouseField = purchaseInventoryMode ? purchaseWarehouseSelectHtml(rowIndex) : '';
     div.innerHTML = `
@@ -626,7 +626,12 @@ function bindAutocomplete(input) {
         const query = this.value.trim();
         if (purchaseInventoryMode) {
             wrap.querySelector('.warehouse-product-id').value = '';
-            wrap.querySelector('.warehouse-product-code').textContent = 'اختر الصنف من القائمة';
+            wrap.querySelector('.warehouse-product-code').textContent = 'اختر صنفًا موجودًا أو أضف صنفًا جديدًا';
+            const newFields = wrap.querySelector('.new-purchase-product-fields');
+            if (newFields) {
+                newFields.hidden = true;
+                newFields.querySelectorAll('input').forEach(field => { field.value = ''; });
+            }
         }
 
         if (activeDropdown && activeDropdown !== dropdown) {
@@ -655,19 +660,24 @@ function bindAutocomplete(input) {
                 ? '/api/warehouse-products?q=' + encodeURIComponent(query) + '&warehouse_id=' + encodeURIComponent(warehouseId)
                 : '/api/search-items?q=' + encodeURIComponent(query);
             fetch(searchUrl)
-                .then(r => r.json())
+                .then(r => {
+                    if (!r.ok) throw new Error('تعذر البحث عن الأصناف');
+                    return r.json();
+                })
                 .then(results => {
-                    if (results.length === 0) {
+                    if (results.length === 0 && !purchaseInventoryMode) {
                         dropdown.innerHTML = '<div class="autocomplete-empty">لا توجد اصناف مطابقة — أدخل بيانات الصنف الجديد بالأسفل</div>';
                         dropdown.classList.add('show');
-                        if (purchaseInventoryMode) {
-                            const newFields = input.closest('.autocomplete-wrap').querySelector('.new-purchase-product-fields');
-                            if (newFields) newFields.hidden = false;
-                        }
                         return;
                     }
                     if (purchaseInventoryMode) {
                         dropdown.innerHTML = '';
+                        if (results.length === 0) {
+                            const empty = document.createElement('div');
+                            empty.className = 'autocomplete-empty';
+                            empty.textContent = 'لا توجد أصناف مطابقة في هذا المخزن.';
+                            dropdown.appendChild(empty);
+                        }
                         results.forEach(product => {
                             const option = document.createElement('div');
                             option.className = 'autocomplete-item';
@@ -687,6 +697,22 @@ function bindAutocomplete(input) {
                             });
                             dropdown.appendChild(option);
                         });
+                        const addNewOption = document.createElement('div');
+                        addNewOption.className = 'autocomplete-item purchase-new-product-option';
+                        addNewOption.setAttribute('role', 'button');
+                        const addNewIcon = document.createElement('span');
+                        addNewIcon.className = 'item-icon';
+                        addNewIcon.innerHTML = '<i class="fas fa-plus"></i>';
+                        const addNewLabel = document.createElement('span');
+                        addNewLabel.textContent = 'إضافة "' + query + '" كصنف جديد إلى المخزن';
+                        addNewOption.append(addNewIcon, addNewLabel);
+                        addNewOption.addEventListener('mousedown', function(event) {
+                            event.preventDefault();
+                            activateNewPurchaseProduct(input);
+                            dropdown.classList.remove('show');
+                            dropdown.innerHTML = '';
+                        });
+                        dropdown.appendChild(addNewOption);
                         dropdown.classList.add('show');
                         return;
                     }
@@ -704,6 +730,11 @@ function bindAutocomplete(input) {
                             selectPurchaseSuggestion(this, input);
                         });
                     });
+                })
+                .catch(function(error) {
+                    dropdown.innerHTML = '<div class="autocomplete-empty">تعذر البحث عن الأصناف. حاول مرة أخرى.</div>';
+                    dropdown.classList.add('show');
+                    console.error(error);
                 });
         }, 250);
     });
@@ -726,7 +757,13 @@ function bindAutocomplete(input) {
         } else if (e.key === 'Enter' && activeIndex >= 0) {
             e.preventDefault();
             const selected = items[activeIndex];
-            selectPurchaseSuggestion(selected, input);
+            if (selected.classList.contains('purchase-new-product-option')) {
+                activateNewPurchaseProduct(input);
+                dropdown.classList.remove('show');
+                dropdown.innerHTML = '';
+            } else {
+                selectPurchaseSuggestion(selected, input);
+            }
         }
     });
 
@@ -740,6 +777,17 @@ function bindAutocomplete(input) {
     });
 }
 
+function activateNewPurchaseProduct(input) {
+    const row = input.closest('.item-row');
+    row.querySelector('.warehouse-product-id').value = '';
+    row.querySelector('.warehouse-product-code').textContent = 'إضافة صنف جديد إلى المخزن المحدد';
+    const newFields = row.querySelector('.new-purchase-product-fields');
+    if (newFields) {
+        newFields.hidden = false;
+        newFields.querySelector('input').focus();
+    }
+}
+
 function selectPurchaseSuggestion(suggestion, input) {
     const row = input.closest('.item-row');
     const dropdown = input.closest('.autocomplete-wrap').querySelector('.autocomplete-dropdown');
@@ -748,7 +796,10 @@ function selectPurchaseSuggestion(suggestion, input) {
         row.querySelector('.warehouse-product-id').value = suggestion.dataset.productId;
         row.querySelector('.warehouse-product-code').textContent = 'رقم الكرتونة: ' + suggestion.dataset.cartonNumber;
         const newFields = row.querySelector('.new-purchase-product-fields');
-        if (newFields) newFields.hidden = true;
+        if (newFields) {
+            newFields.hidden = true;
+            newFields.querySelectorAll('input').forEach(field => { field.value = ''; });
+        }
         const sellingPrice = row.querySelector('.item-sell-price');
         if (sellingPrice && !sellingPrice.value) sellingPrice.value = suggestion.dataset.sellingPrice;
     } else {
