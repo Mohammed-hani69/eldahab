@@ -28,7 +28,7 @@
     </div>
     {% if warehouse_receipt %}
     <div class="invoice-info compact-info" style="margin-top:8px;">
-        <div><strong>مخزن الاستلام:</strong> {{ warehouse_receipt.warehouse.name }}</div>
+        <div><strong>مخزن الاستلام:</strong> يختلف حسب الصنف الموضح في الجدول</div>
     </div>
     {% endif %}
     <div class="invoice-meta-row">
@@ -80,6 +80,7 @@
                 <tr>
                     <th style="width:52px;">#</th>
                     <th>اسم الصنف</th>
+                    {% if warehouse_receipt %}<th style="width:150px;">مخزن الاستلام</th>{% endif %}
                     <th style="width:70px;">الكمية</th>
                     <th style="width:50px;">الفئة</th>
                     <th style="width:92px;">سعر الشراء</th>
@@ -92,6 +93,10 @@
                 <tr class="{% if loop.index % 20 == 0 and not loop.last %}page-break-row{% endif %}">
                     <td class="item-cell">{{ loop.index }}</td>
                     <td class="item-cell" style="font-weight:700;">{{ item.item_name }}</td>
+                    {% if warehouse_receipt %}
+                    {% set warehouse_line = purchase_warehouse_lines.get(item.id) %}
+                    <td class="item-cell">{{ warehouse_line.warehouse.name if warehouse_line else '—' }}</td>
+                    {% endif %}
                     <td class="item-cell" style="text-align:center;">{{ item.quantity|qty }}</td>
                     <td class="item-cell" style="text-align:center;">{{ item.unit_type or 'ق' }}</td>
                     <td class="item-cell">{{ item.unit_price|qty }}</td>
@@ -100,11 +105,11 @@
                 </tr>
                 {% endfor %}
                 {% if not purchase.items %}
-                <tr><td colspan="7" style="text-align:center;padding:20px;color:#999;">لا توجد اصناف</td></tr>
+                <tr><td colspan="{{ 8 if warehouse_receipt else 7 }}" style="text-align:center;padding:20px;color:#999;">لا توجد اصناف</td></tr>
                 {% endif %}
                 {% if purchase.items|length > 0 %}
                 <tr class="invoice-page-footer">
-                    <td colspan="7">
+                    <td colspan="{{ 8 if warehouse_receipt else 7 }}">
                         <div class="page-footer-inner">
                             <span>صفحة 1</span>
                             <span>{{ purchase.purchase_number }} - El Dahab Trading</span>

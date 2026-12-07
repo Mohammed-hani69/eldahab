@@ -2826,12 +2826,31 @@ def purchases_list():
         payment_type=payment_type, PAYMENT_TYPES=PAYMENT_TYPES)
 
 
-def _purchase_inventory_form_context(purchase=None, receipt=None, selected_warehouse_id=None):
+def _purchase_inventory_form_context(purchase=None, receipt=None):
     warehouses = Warehouse.query.filter_by(is_active=True).order_by(Warehouse.name).all()
-    if receipt and not receipt.warehouse.is_active and receipt.warehouse not in warehouses:
-        warehouses.append(receipt.warehouse)
-    if receipt and selected_warehouse_id is None:
-        selected_warehouse_id = receipt.warehouse_id
+    user = current_user()
+    if user and not user.is_admin:
+        warehouses = Warehouse.query.join(WarehouseAccess).filter(
+            Warehouse.is_active.is_(True),
+            WarehouseAccess.user_id == user.id,
+        ).order_by(Warehouse.name).all()
+    if receipt:
+        existing_warehouse_ids = {
+            line.warehouse_id
+            for line in WarehousePurchaseLine.query.filter_by(purchase_id=purchase.id).all()
+        }
+        existing_warehouses = Warehouse.query.filter(
+            Warehouse.id.in_(existing_warehouse_ids)
+        ).all() if existing_warehouse_ids else []
+        accessible_ids = {warehouse.id for warehouse in warehouses}
+        warehouses.extend(
+            warehouse for warehouse in existing_warehouses
+            if warehouse.id not in accessible_ids
+            and (user.is_admin or WarehouseAccess.query.filter_by(
+                user_id=user.id,
+                warehouse_id=warehouse.id,
+            ).first())
+        )
     purchase_product_links = {}
     if receipt:
         purchase_product_links = {
@@ -2843,18 +2862,10 @@ def _purchase_inventory_form_context(purchase=None, receipt=None, selected_wareh
         'warehouse_required': purchase is None or receipt is not None,
         'purchase_receipt': receipt,
         'purchase_product_links': purchase_product_links,
-        'selected_warehouse_id': selected_warehouse_id,
     }
 
 
-def _purchase_inventory_selection(form, indices, current_warehouse_id=None):
-    raw_warehouse_id = form.get('warehouse_id', '').strip()
-    if not raw_warehouse_id.isdigit():
-        return None, {}, 'اختر مخزن استلام أمر الشراء.'
-    warehouse = db.session.get(Warehouse, int(raw_warehouse_id))
-    if not warehouse or (not warehouse.is_active and warehouse.id != current_warehouse_id):
-        return None, {}, 'المخزن المحدد غير متاح للاستلام.'
-
+def _purchase_inventory_selection(form, indices, current_warehouse_ids=None):
     selected_products = {}
     missing_items = []
     for index in indices:
@@ -2867,10 +2878,26 @@ def _purchase_inventory_selection(form, indices, current_warehouse_id=None):
             quantity = 0
         if quantity <= 0:
             continue
+        raw_warehouse_id = form.get(f'item_warehouse_id_{index}', '').strip()
+        warehouse = db.session.get(Warehouse, int(raw_warehouse_id)) if raw_warehouse_id.isdigit() else None
+        if not warehouse:
+            missing_items.append(item_name + ' (اختر مخزن استلام الصنف)')
+            continue
+        if not warehouse.is_active and warehouse.id not in (current_warehouse_ids or set()):
+            missing_items.append(item_name + ' (المخزن المحدد متوقف)')
+            continue
+        user = current_user()
+        if not user.is_admin and not WarehouseAccess.query.filter_by(
+            user_id=user.id,
+            warehouse_id=warehouse.id,
+        ).first():
+            missing_items.append(item_name + ' (ليس لديك صلاحية لهذا المخزن)')
+            continue
+
         raw_product_id = form.get(f'warehouse_product_id_{index}', '').strip()
         product = db.session.get(WarehouseProduct, int(raw_product_id)) if raw_product_id.isdigit() else None
         if product and product.warehouse_id == warehouse.id and product.item_name == item_name:
-            selected_products[index] = product
+            selected_products[index] = (warehouse, product)
             continue
 
         carton_number = form.get(f'new_carton_number_{index}', '').strip()
@@ -2898,18 +2925,18 @@ def _purchase_inventory_selection(form, indices, current_warehouse_id=None):
                 if existing_product.item_name != item_name:
                     missing_items.append(item_name + ' (رقم الكرتونة مسجل لصنف آخر في المخزن المحدد)')
                 else:
-                    selected_products[index] = existing_product
+                    selected_products[index] = (warehouse, existing_product)
             else:
-                selected_products[index] = {
+                selected_products[index] = (warehouse, {
                     'new': True,
                     'carton_number': carton_number,
                     'item_name': item_name,
                     'carton_quantity': carton_quantity,
                     'unit_price': unit_price,
-                }
+                })
     if missing_items:
-        return None, {}, 'تأكد من بيانات الأصناف: ' + '، '.join(missing_items)
-    return warehouse, selected_products, None
+        return {}, 'تأكد من بيانات الأصناف: ' + '، '.join(missing_items)
+    return selected_products, None
 
 
 @app.route('/purchases/add', methods=['GET', 'POST'])
@@ -2939,16 +2966,16 @@ def purchase_add():
             flash('لا يمكن حفظ امر الشراء: يوجد منتج بدون سعر (' + '، '.join(no_price_items) + ')', 'danger')
             return render_template('purchase_form.html', suppliers=suppliers,
                 no_price=no_price_items, PAYMENT_TYPES=PAYMENT_TYPES,
-                **_purchase_inventory_form_context(selected_warehouse_id=request.form.get('warehouse_id')))
+                **_purchase_inventory_form_context())
         purchase_indices = sorted({int(k.rsplit('_', 1)[1]) for k in request.form if k.startswith('item_name_')})
-        inventory_warehouse, inventory_products, inventory_error = _purchase_inventory_selection(
+        inventory_products, inventory_error = _purchase_inventory_selection(
             request.form, purchase_indices
         )
         if inventory_error:
             flash(inventory_error, 'danger')
             return render_template('purchase_form.html', suppliers=suppliers,
                 PAYMENT_TYPES=PAYMENT_TYPES,
-                **_purchase_inventory_form_context(selected_warehouse_id=request.form.get('warehouse_id')))
+                **_purchase_inventory_form_context())
         p = Purchase(
             purchase_number=generate_purchase_number(),
             supplier_id=int(request.form['supplier_id']),
@@ -2997,10 +3024,12 @@ def purchase_add():
             total += item_total
             product_selection = inventory_products.get(i)
             if product_selection:
-                product = _resolve_purchase_inventory_product(product_selection, inventory_warehouse.id)
+                warehouse, product_selection = product_selection
+                product = _resolve_purchase_inventory_product(product_selection, warehouse.id)
                 db.session.flush()
-                inventory_items.append((item, product))
-        record_purchase_receipt(p, inventory_warehouse.id, None, inventory_items, session.get('user_id'))
+                inventory_items.append((item, warehouse, product))
+        if inventory_items:
+            record_purchase_receipt(p, None, inventory_items, session.get('user_id'))
         p.total = total
         try:
             discount = float(request.form.get('discount', 0) or 0)
@@ -3111,9 +3140,14 @@ def purchase_view(purchase_id):
     after_saved = max(0, round(supp_balance, 2))
     p.balance_after = after_saved
     purchase_receipt = WarehousePurchaseReceipt.query.filter_by(purchase_id=p.id).first()
+    purchase_warehouse_lines = {
+        line.purchase_item_id: line
+        for line in WarehousePurchaseLine.query.filter_by(purchase_id=p.id).all()
+    }
 
     return render_template('purchase_view.html', purchase=p,
         warehouse_receipt=purchase_receipt,
+        purchase_warehouse_lines=purchase_warehouse_lines,
         return_items=return_items, return_amount=return_amount,
         supplier_installment_plan=installment_plan, installments=installments,
         installment_payments=installment_payments, PAYMENT_TYPES=PAYMENT_TYPES,
@@ -3134,20 +3168,22 @@ def purchase_edit(purchase_id):
     receipt = WarehousePurchaseReceipt.query.filter_by(purchase_id=p.id).first()
 
     if request.method == 'POST':
-        inventory_warehouse = None
         inventory_products = {}
         purchase_indices = sorted({int(k.rsplit('_', 1)[1]) for k in request.form if k.startswith('item_name_')})
         if receipt:
-            inventory_warehouse, inventory_products, inventory_error = _purchase_inventory_selection(
-                request.form, purchase_indices, current_warehouse_id=receipt.warehouse_id
+            current_warehouse_ids = {
+                line.warehouse_id
+                for line in WarehousePurchaseLine.query.filter_by(purchase_id=p.id).all()
+            }
+            inventory_products, inventory_error = _purchase_inventory_selection(
+                request.form, purchase_indices, current_warehouse_ids=current_warehouse_ids
             )
             if inventory_error:
                 flash(inventory_error, 'danger')
                 return render_template('purchase_form.html', suppliers=suppliers, purchase=p,
                     PAYMENT_TYPES=PAYMENT_TYPES,
                     installment_plan=SupplierInstallmentPlan.query.filter_by(purchase_id=p.id).first(),
-                    **_purchase_inventory_form_context(
-                        p, receipt, selected_warehouse_id=request.form.get('warehouse_id')))
+                    **_purchase_inventory_form_context(p, receipt))
         p.modified_by = session.get('user_id')
         p.supplier_id = int(request.form['supplier_id'])
         payment_type = request.form.get('payment_type', 'cash')
@@ -3185,8 +3221,7 @@ def purchase_edit(purchase_id):
             return render_template('purchase_form.html', suppliers=suppliers, purchase=p,
                 no_price=no_price_items, PAYMENT_TYPES=PAYMENT_TYPES,
                 installment_plan=SupplierInstallmentPlan.query.filter_by(purchase_id=p.id).first(),
-                **_purchase_inventory_form_context(
-                    p, receipt, selected_warehouse_id=request.form.get('warehouse_id')))
+                **_purchase_inventory_form_context(p, receipt))
 
         if receipt:
             inventory_error = reverse_purchase_receipt(p, None, session.get('user_id'))
@@ -3198,8 +3233,7 @@ def purchase_edit(purchase_id):
                 return render_template('purchase_form.html', suppliers=suppliers, purchase=p,
                     PAYMENT_TYPES=PAYMENT_TYPES,
                     installment_plan=SupplierInstallmentPlan.query.filter_by(purchase_id=p.id).first(),
-                    **_purchase_inventory_form_context(
-                        p, receipt, selected_warehouse_id=request.form.get('warehouse_id')))
+                    **_purchase_inventory_form_context(p, receipt))
 
         PurchaseItem.query.filter_by(purchase_id=p.id).delete()
 
@@ -3239,11 +3273,12 @@ def purchase_edit(purchase_id):
             total += item_total
             product_selection = inventory_products.get(i)
             if product_selection:
-                product = _resolve_purchase_inventory_product(product_selection, inventory_warehouse.id)
+                warehouse, product_selection = product_selection
+                product = _resolve_purchase_inventory_product(product_selection, warehouse.id)
                 db.session.flush()
-                inventory_items.append((item, product))
+                inventory_items.append((item, warehouse, product))
         if receipt:
-            record_purchase_receipt(p, inventory_warehouse.id, None, inventory_items, session.get('user_id'))
+            record_purchase_receipt(p, None, inventory_items, session.get('user_id'))
         p.total = total
         try:
             discount = float(request.form.get('discount', 0) or 0)
@@ -3701,6 +3736,13 @@ def api_warehouse_products():
     if not q or not raw_warehouse_id.isdigit():
         return jsonify([])
     warehouse_id = int(raw_warehouse_id)
+    warehouse = db.session.get(Warehouse, warehouse_id)
+    user = current_user()
+    if not warehouse or (not user.is_admin and not WarehouseAccess.query.filter_by(
+        user_id=user.id,
+        warehouse_id=warehouse_id,
+    ).first()):
+        return jsonify([])
     products = WarehouseProduct.query.filter(
         WarehouseProduct.warehouse_id == warehouse_id,
         WarehouseProduct.item_name.like(f'%{q}%')

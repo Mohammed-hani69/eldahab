@@ -527,43 +527,47 @@ def reverse_sales_deduction(sales_line, warehouse_user, reason):
 	return None
 
 
-def record_purchase_receipt(purchase, warehouse_id, warehouse_user_id, item_product_pairs, account_user_id=None):
+def record_purchase_receipt(purchase, warehouse_user_id, item_product_pairs, account_user_id=None):
+	if not item_product_pairs:
+		return
+
+	first_warehouse = item_product_pairs[0][1]
 	receipt = WarehousePurchaseReceipt.query.filter_by(purchase_id=purchase.id).first()
 	if receipt is None:
 		receipt = WarehousePurchaseReceipt(
 			purchase_id=purchase.id,
-			warehouse_id=warehouse_id,
+			warehouse_id=first_warehouse.id,
 			warehouse_user_id=warehouse_user_id,
 		)
 		db.session.add(receipt)
 	else:
-		receipt.warehouse_id = warehouse_id
+		receipt.warehouse_id = first_warehouse.id
 		receipt.warehouse_user_id = warehouse_user_id
 
-	for purchase_item, product in item_product_pairs:
+	for purchase_item, warehouse, product in item_product_pairs:
 		stock_quantity = purchase_item.quantity
 		if purchase_item.unit_type == 'ك':
 			stock_quantity *= product.carton_quantity
 		elif purchase_item.unit_type == 'د':
 			stock_quantity *= 12
 		stock = WarehouseStock.query.filter_by(
-			warehouse_id=warehouse_id,
+			warehouse_id=warehouse.id,
 			product_id=product.id,
 		).first()
 		if stock is None:
-			stock = WarehouseStock(warehouse_id=warehouse_id, product_id=product.id, quantity=0)
+			stock = WarehouseStock(warehouse_id=warehouse.id, product_id=product.id, quantity=0)
 			db.session.add(stock)
 		db.session.flush()
 		stock.quantity += stock_quantity
 		db.session.add(WarehousePurchaseLine(
 			purchase_id=purchase.id,
 			purchase_item_id=purchase_item.id,
-			warehouse_id=warehouse_id,
+			warehouse_id=warehouse.id,
 			product_id=product.id,
 			quantity=stock_quantity,
 		))
 		db.session.add(WarehouseStockMovement(
-			warehouse_id=warehouse_id,
+			warehouse_id=warehouse.id,
 			product_id=product.id,
 			warehouse_user_id=warehouse_user_id,
 			quantity_delta=stock_quantity,
@@ -722,6 +726,110 @@ def warehouse_list():
 		query = query.join(WarehouseAccess).filter(WarehouseAccess.user_id == g.current_user.id)
 	warehouses = query.order_by(Warehouse.is_active.desc(), Warehouse.name).all()
 	return render_template('warehouse/warehouses.html', warehouses=warehouses)
+
+
+@warehouse_bp.route('/products/search')
+@warehouse_login_required
+def warehouse_product_search_page():
+	search_query = request.args.get('q', '').strip()
+	results = []
+	if search_query:
+		if g.current_user.is_admin:
+			accessible_warehouse_ids = None
+		else:
+			accessible_warehouse_ids = [
+				warehouse_id
+				for (warehouse_id,) in db.session.query(WarehouseAccess.warehouse_id).filter_by(
+					user_id=g.current_user.id,
+				).all()
+			]
+
+		if accessible_warehouse_ids is None or accessible_warehouse_ids:
+			products_query = WarehouseProduct.query.filter(
+				db.or_(
+					WarehouseProduct.item_name.ilike(f'%{search_query}%'),
+					WarehouseProduct.carton_number.ilike(f'%{search_query}%'),
+				)
+			)
+			if accessible_warehouse_ids is not None:
+				products_query = products_query.filter(
+					WarehouseProduct.warehouse_id.in_(accessible_warehouse_ids)
+					| WarehouseProduct.id.in_(
+						db.session.query(WarehouseStockMovement.product_id).filter(
+							WarehouseStockMovement.warehouse_id.in_(accessible_warehouse_ids),
+						)
+					)
+				)
+			products = products_query.order_by(
+				WarehouseProduct.item_name,
+				WarehouseProduct.carton_number,
+				WarehouseProduct.id,
+			).limit(100).all()
+			product_ids = [product.id for product in products]
+			stocks_by_product = {product_id: [] for product_id in product_ids}
+			movements_by_product = {product_id: [] for product_id in product_ids}
+			if product_ids:
+				stock_query = WarehouseStock.query.join(Warehouse).filter(
+					WarehouseStock.product_id.in_(product_ids),
+				)
+				movement_query = WarehouseStockMovement.query.filter(
+					WarehouseStockMovement.product_id.in_(product_ids),
+				)
+				if accessible_warehouse_ids is not None:
+					stock_query = stock_query.filter(
+						WarehouseStock.warehouse_id.in_(accessible_warehouse_ids),
+					)
+					movement_query = movement_query.filter(
+						WarehouseStockMovement.warehouse_id.in_(accessible_warehouse_ids),
+					)
+				for stock in stock_query.order_by(Warehouse.name).all():
+					stocks_by_product[stock.product_id].append(stock)
+				for movement in movement_query.order_by(
+					WarehouseStockMovement.created_at.desc(),
+					WarehouseStockMovement.id.desc(),
+				).all():
+					movements_by_product[movement.product_id].append(movement)
+
+			results = [{
+				'product': product,
+				'stocks': stocks_by_product[product.id],
+				'movements': movements_by_product[product.id],
+			} for product in products]
+
+	return render_template(
+		'warehouse/product_search.html',
+		search_query=search_query,
+		results=results,
+	)
+
+
+@warehouse_bp.route('/api/product-name-suggestions')
+@warehouse_login_required
+def warehouse_product_name_suggestions():
+	search_query = request.args.get('q', '').strip()
+	if not search_query:
+		return jsonify([])
+
+	products_query = db.session.query(WarehouseProduct.item_name).filter(
+		WarehouseProduct.item_name.ilike(f'%{search_query}%'),
+	)
+	if not g.current_user.is_admin:
+		accessible_warehouse_ids = db.session.query(
+			WarehouseAccess.warehouse_id,
+		).filter_by(user_id=g.current_user.id)
+		products_query = products_query.filter(
+			WarehouseProduct.warehouse_id.in_(accessible_warehouse_ids)
+			| WarehouseProduct.id.in_(
+				db.session.query(WarehouseStockMovement.product_id).filter(
+					WarehouseStockMovement.warehouse_id.in_(accessible_warehouse_ids),
+				)
+			)
+		)
+
+	suggestions = products_query.distinct().order_by(
+		WarehouseProduct.item_name,
+	).limit(10).all()
+	return jsonify([item_name for (item_name,) in suggestions])
 
 
 @warehouse_bp.route('/warehouses/new', methods=['GET', 'POST'])

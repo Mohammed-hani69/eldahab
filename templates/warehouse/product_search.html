@@ -1,0 +1,174 @@
+{% extends "warehouse/base.html" %}
+{% block title %}البحث عن منتج{% endblock %}
+{% block page_class %}warehouse-wide{% endblock %}
+{% block header_action %}<a href="{{ url_for('warehouse.warehouse_list') }}">المخازن</a>{% endblock %}
+{% block content %}
+<section class="access-panel product-search-page">
+    <div class="access-toolbar">
+        <div>
+            <h1 style="margin:0 0 4px;"><i class="fa-solid fa-magnifying-glass"></i> البحث عن منتج</h1>
+            <span class="access-note">ابحث باسم المنتج أو رقم الكرتونة لعرض أرصدته وحركاته في المخازن المتاحة لك</span>
+        </div>
+    </div>
+
+    <form method="GET" action="{{ url_for('warehouse.warehouse_product_search_page') }}" class="product-search-form">
+        <label for="productSearch">اسم المنتج أو رقم الكرتونة</label>
+        <div class="product-search-controls">
+            <div class="product-search-input-wrap">
+                <input id="productSearch" type="search" name="q" value="{{ search_query }}" placeholder="اكتب اسم المنتج أو رقم الكرتونة" autocomplete="off" aria-autocomplete="list" aria-controls="productSearchSuggestions" aria-expanded="false" required>
+                <div id="productSearchSuggestions" class="product-search-suggestions" role="listbox" hidden></div>
+            </div>
+            <button type="submit" class="access-button"><i class="fa-solid fa-magnifying-glass"></i> بحث</button>
+        </div>
+    </form>
+
+    {% if search_query and results %}
+    <div class="product-search-summary">{{ results|length }} نتيجة بحد أقصى 100 منتج</div>
+    <div class="product-search-results">
+        {% for result in results %}
+        <article class="product-search-card">
+            <header class="product-search-card-header">
+                <div>
+                    <h2>{{ result.product.item_name }}</h2>
+                    <div class="product-search-meta">
+                        <span>رقم الكرتونة: <strong>{{ result.product.carton_number }}</strong></span>
+                        <span>قطع/كرتونة: <strong>{{ result.product.carton_quantity }}</strong></span>
+                        <span>سعر القطعة: <strong>{{ "{:,.2f}".format(result.product.unit_price) }} ج.م</strong></span>
+                    </div>
+                </div>
+            </header>
+
+            <section class="product-search-section">
+                <h3><i class="fa-solid fa-warehouse"></i> الأرصدة حسب المخزن</h3>
+                {% if result.stocks %}
+                <div class="access-table-wrap">
+                    <table class="access-table product-search-table">
+                        <thead><tr><th>المخزن</th><th>حالة المخزن</th><th>الرصيد بالقطع</th><th>آخر تحديث للرصيد</th></tr></thead>
+                        <tbody>
+                            {% for stock in result.stocks %}
+                            <tr>
+                                <td><a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=stock.warehouse_id) }}">{{ stock.warehouse.name }}</a></td>
+                                <td><span class="product-warehouse-status {{ 'active' if stock.warehouse.is_active else 'inactive' }}">{{ 'نشط' if stock.warehouse.is_active else 'متوقف' }}</span></td>
+                                <td class="stock-quantity">{{ stock.quantity|qty }}</td>
+                                <td>{{ stock.updated_at.strftime('%Y-%m-%d %H:%M') if stock.updated_at else '—' }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="product-search-empty">لا يوجد رصيد حالي مسجل في المخازن المتاحة لك.</p>
+                {% endif %}
+            </section>
+
+            <section class="product-search-section">
+                <h3><i class="fa-solid fa-clock-rotate-left"></i> سجل الحركات</h3>
+                {% if result.movements %}
+                <div class="access-table-wrap">
+                    <table class="access-table product-search-table">
+                        <thead><tr><th>التاريخ والوقت</th><th>المخزن</th><th>نوع الحركة</th><th>الكمية</th><th>المنفذ</th><th>البيان / المرجع</th></tr></thead>
+                        <tbody>
+                            {% for movement in result.movements %}
+                            <tr>
+                                <td>{{ movement.created_at.strftime('%Y-%m-%d %H:%M') }}</td>
+                                <td>{{ movement.warehouse.name }}</td>
+                                <td>
+                                    {% if movement.movement_type == 'opening' %}رصيد بداية
+                                    {% elif movement.movement_type == 'excel_import' %}استيراد Excel
+                                    {% elif movement.movement_type == 'purchase_receipt' %}استلام مشتريات
+                                    {% elif movement.movement_type == 'purchase_reversal' %}عكس استلام مشتريات
+                                    {% elif movement.movement_type == 'sales_deduction' %}خصم بيع
+                                    {% elif movement.movement_type == 'sales_deduction_reversal' %}عكس خصم بيع
+                                    {% elif movement.movement_type == 'adjustment' %}تسوية رصيد
+                                    {% elif movement.movement_type == 'warehouse_transfer_out' %}ترحيل صادر
+                                    {% elif movement.movement_type == 'warehouse_transfer_in' %}ترحيل وارد
+                                    {% else %}{{ movement.movement_type }}{% endif %}
+                                </td>
+                                <td class="{{ 'movement-add' if movement.quantity_delta > 0 else 'movement-remove' }}">{{ '+' if movement.quantity_delta > 0 else '' }}{{ movement.quantity_delta|qty }}</td>
+                                <td>{{ (movement.account_user.full_name or movement.account_user.username) if movement.account_user else ((movement.warehouse_user.full_name or movement.warehouse_user.username) if movement.warehouse_user else '—') }}</td>
+                                <td>
+                                    {{ movement.note or '—' }}
+                                    {% if movement.reference_type and movement.reference_id %}
+                                    <small class="product-movement-reference">{{ movement.reference_type }} #{{ movement.reference_id }}</small>
+                                    {% endif %}
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="product-search-empty">لا توجد حركات مسجلة لهذا المنتج في المخازن المتاحة لك.</p>
+                {% endif %}
+            </section>
+        </article>
+        {% endfor %}
+    </div>
+    {% elif search_query %}
+    <div class="product-search-empty product-search-no-results">لا توجد منتجات مطابقة في المخازن المتاحة لك.</div>
+    {% else %}
+    <div class="product-search-empty product-search-no-results">أدخل اسم المنتج أو رقم الكرتونة لعرض تفاصيله.</div>
+    {% endif %}
+</section>
+<script>
+(() => {
+    const input = document.getElementById('productSearch');
+    const suggestions = document.getElementById('productSearchSuggestions');
+    let debounceTimer;
+    let requestId = 0;
+
+    function closeSuggestions() {
+        suggestions.hidden = true;
+        suggestions.replaceChildren();
+        input.setAttribute('aria-expanded', 'false');
+    }
+
+    input.addEventListener('input', () => {
+        clearTimeout(debounceTimer);
+        const query = input.value.trim();
+        const currentRequestId = ++requestId;
+        if (!query) {
+            closeSuggestions();
+            return;
+        }
+
+        debounceTimer = setTimeout(async () => {
+            try {
+                const response = await fetch(
+                    '{{ url_for("warehouse.warehouse_product_name_suggestions") }}?q=' + encodeURIComponent(query)
+                );
+                if (!response.ok) throw new Error('تعذر تحميل اقتراحات الأصناف');
+                const names = await response.json();
+                if (currentRequestId !== requestId || input.value.trim() !== query) return;
+
+                suggestions.replaceChildren();
+                names.forEach((name) => {
+                    const option = document.createElement('button');
+                    option.type = 'button';
+                    option.className = 'product-search-suggestion';
+                    option.setAttribute('role', 'option');
+                    option.textContent = name;
+                    option.addEventListener('mousedown', (event) => event.preventDefault());
+                    option.addEventListener('click', () => {
+                        input.value = name;
+                        closeSuggestions();
+                        input.form.requestSubmit();
+                    });
+                    suggestions.appendChild(option);
+                });
+                suggestions.hidden = names.length === 0;
+                input.setAttribute('aria-expanded', String(names.length > 0));
+            } catch (error) {
+                if (currentRequestId !== requestId) return;
+                closeSuggestions();
+                console.error(error);
+            }
+        }, 180);
+    });
+
+    document.addEventListener('click', (event) => {
+        if (!event.target.closest('.product-search-input-wrap')) closeSuggestions();
+    });
+})();
+</script>
+{% endblock %}
