@@ -1313,6 +1313,33 @@ def warehouse_product_edit(warehouse_id, stock_id):
 	return render_template('warehouse/product_edit.html', warehouse=warehouse, product=product)
 
 
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/<int:stock_id>/delete', methods=['POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_product_delete(warehouse_id, stock_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	stock = WarehouseStock.query.filter_by(
+		id=stock_id,
+		warehouse_id=warehouse.id,
+	).first_or_404()
+	if abs(stock.quantity) > 1e-9:
+		flash('لا يمكن حذف الصنف قبل تصفير رصيده في المخزن', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	product = stock.product
+	db.session.delete(stock)
+	product.warehouse_id = None
+	try:
+		db.session.commit()
+	except SQLAlchemyError:
+		db.session.rollback()
+		flash('تعذر حذف الصنف من المخزن. لم يتم تغيير بياناته.', 'danger')
+		return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+	flash('تم حذف الصنف من المخزن مع الاحتفاظ بسجلاته التاريخية', 'success')
+	return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
+
+
 @warehouse_bp.route('/sales')
 @warehouse_login_required
 def warehouse_sales():
