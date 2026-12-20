@@ -167,6 +167,7 @@
                                 {% if invoice_stock_mode %}
                                 {% set stock_line = warehouse_sales_lines.get(item.id) %}
                                 <input type="hidden" class="warehouse-product-id" name="warehouse_product_id_{{ loop.index0 }}" value="{{ stock_line.product_id if stock_line else '' }}">
+                                {% if stock_line and stock_line.product %}<small class="invoice-item-carton">رقم الصنف: {{ stock_line.product.carton_number }}</small>{% endif %}
                                 {% endif %}
                                 <div class="autocomplete-dropdown"></div>
                             </div>
@@ -249,6 +250,7 @@
 </form>
 
 <style>
+.invoice-item-carton { display:block; margin-top:5px; color:#667085; font-size:.72rem; font-weight:600; }
 #itemsBody > .item-row.invoice-row { grid-template-columns:40px minmax(0,1fr) 80px 60px 110px 110px 36px; }
 @media (max-width:600px) {
     #itemsBody > .item-row.invoice-row { min-width:0;grid-template-columns:30px minmax(0,1fr) 64px !important;gap:6px; }
@@ -632,12 +634,13 @@ function bindAutocomplete(input) {
                             option.className = 'autocomplete-item';
                             option.dataset.productId = product.id;
                             option.dataset.itemName = product.item_name;
+                            option.dataset.cartonNumber = product.carton_number || '';
                             option.dataset.unitPrice = product.unit_price;
                             const icon = document.createElement('span');
                             icon.className = 'item-icon';
                             icon.innerHTML = '<i class="fas fa-box"></i>';
                             const label = document.createElement('span');
-                            label.textContent = product.item_name + ' · ' + Number(product.unit_price).toLocaleString('ar-EG');
+                            label.textContent = product.item_name + ' · رقم الصنف: ' + (product.carton_number || '—') + ' · ' + Number(product.unit_price).toLocaleString('ar-EG');
                             option.append(icon, label);
                             option.addEventListener('mousedown', function(event) {
                                 event.preventDefault();
@@ -705,6 +708,13 @@ function selectInvoiceSuggestion(suggestion, input) {
         row.querySelector('.warehouse-product-id').value = suggestion.dataset.productId;
         input.value = suggestion.dataset.itemName;
         row.querySelector('.item-price').value = suggestion.dataset.unitPrice;
+        let carton = row.querySelector('.invoice-item-carton');
+        if (!carton) {
+            carton = document.createElement('small');
+            carton.className = 'invoice-item-carton';
+            input.closest('.autocomplete-wrap').appendChild(carton);
+        }
+        carton.textContent = 'رقم الصنف: ' + (suggestion.dataset.cartonNumber || '—');
         fetchItemPrice(suggestion.dataset.itemName, row, suggestion.dataset.productId);
     } else {
         const selectedName = suggestion.querySelector('span:last-child').textContent;

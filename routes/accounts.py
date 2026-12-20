@@ -3783,6 +3783,7 @@ def api_invoice_stock_products():
         suggestions.setdefault(key, {
             'id': product.id,
             'item_name': product.item_name,
+            'carton_number': product.carton_number,
             'unit_price': product.unit_price,
         })
     return jsonify(list(suggestions.values()))

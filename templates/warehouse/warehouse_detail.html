@@ -35,8 +35,8 @@
     <div class="warehouse-list-heading">
         <h2>الأصناف والأرصدة</h2>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <label for="stockSearch" class="access-note">بحث باسم الصنف أو رقم الكرتونة</label>
-            <input id="stockSearch" type="search" class="form-control" placeholder="اسم الصنف أو رقم الكرتونة" autocomplete="off" style="max-width:280px;">
+            <label for="stockSearch" class="access-note">بحث باسم الصنف أو كود المنتج / رقم الكرتونة</label>
+            <input id="stockSearch" type="search" class="form-control" placeholder="اسم الصنف أو كود المنتج" autocomplete="off" style="max-width:280px;">
             <span class="warehouse-card-count" id="stockCount" data-total="{{ stocks|length }}">{{ stocks|length }} صنف</span>
         </div>
     </div>
@@ -53,7 +53,7 @@
                     <td class="stock-quantity">{{ "{:,.2f}".format(stock.quantity) }}</td>
                     <td>
                         <form method="POST" action="{{ url_for('warehouse.warehouse_stock_adjust', warehouse_id=warehouse.id, stock_id=stock.id) }}" class="stock-adjust-form">
-                            <select name="direction" class="access-select stock-bulk-direction" aria-label="نوع تعديل الرصيد"><option value="add">زيادة</option><option value="remove">خصم</option></select>
+                            <select name="direction" class="access-select stock-bulk-direction" aria-label="نوع تعديل الرصيد"><option value="remove">خصم</option><option value="add">زيادة</option></select>
                             <input type="number" name="quantity" class="stock-bulk-quantity" min="0.01" step="any" placeholder="كمية">
                             <input type="text" name="note" class="stock-bulk-note" maxlength="300" placeholder="سبب الزيادة أو الخصم">
                             <button type="submit" class="access-icon-button" title="حفظ تعديل الرصيد"><i class="fa-solid fa-check"></i></button>

@@ -7,7 +7,7 @@
     <div class="access-toolbar">
         <div>
             <h1 style="margin:0 0 4px;"><i class="fa-solid fa-magnifying-glass"></i> البحث عن منتج</h1>
-            <span class="access-note">ابحث باسم المنتج أو رقم الكرتونة لعرض أرصدته وحركاته في المخازن المتاحة لك</span>
+            <span class="access-note">ابحث باسم المنتج أو كود المنتج / رقم الكرتونة لعرض أرصدته وحركاته في المخازن المتاحة لك</span>
         </div>
     </div>
 
@@ -16,10 +16,10 @@
         {% if search_query and results %}<span class="warehouse-card-count" id="productSearchCount" data-total="{{ results|length }}">{{ results|length }} صنف</span>{% endif %}
     </div>
     <form method="GET" action="{{ url_for('warehouse.warehouse_product_search_page') }}" class="warehouse-product-search-form">
-        <label for="productSearch">اسم المنتج أو رقم الكرتونة</label>
+        <label for="productSearch">اسم المنتج أو كود المنتج / رقم الكرتونة</label>
         <div class="product-search-controls">
             <div class="product-search-input-wrap">
-                <input id="productSearch" type="search" name="q" value="{{ search_query }}" placeholder="اكتب اسم المنتج أو رقم الكرتونة" autocomplete="off" aria-autocomplete="list" aria-controls="productSearchSuggestions" aria-expanded="false" required>
+                <input id="productSearch" type="search" name="q" value="{{ search_query }}" placeholder="اكتب اسم المنتج أو كود المنتج" autocomplete="off" aria-autocomplete="list" aria-controls="productSearchSuggestions" aria-expanded="false" required>
                 <div id="productSearchSuggestions" class="product-search-suggestions" role="listbox" hidden></div>
             </div>
             <button type="submit" class="access-button"><i class="fa-solid fa-magnifying-glass"></i> بحث</button>
@@ -33,7 +33,7 @@
     </div>
     <div class="access-table-wrap">
         <table class="access-table stock-table product-search-stock-table">
-            <thead><tr><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>المخزن</th><th>حالة المخزن</th><th>الرصيد بالقطع</th><th>آخر تحديث</th></tr></thead>
+            <thead><tr><th>المخزن</th><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>حالة المخزن</th><th>الرصيد بالقطع</th><th>آخر تحديث</th></tr></thead>
             <tbody>
                 {% set ns = namespace(row_count=0) %}
                 {% for result in results %}
@@ -41,11 +41,11 @@
                         {% for stock in result.stocks %}
                         {% set ns.row_count = ns.row_count + 1 %}
                         <tr data-product-result data-item-name="{{ result.product.item_name|lower }}" data-carton-number="{{ result.product.carton_number|default('', true)|lower }}">
+                            <td><a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=stock.warehouse_id) }}">{{ stock.warehouse.name }}</a></td>
                             <td>{{ result.product.carton_number }}</td>
                             <td><strong>{{ result.product.item_name }}</strong></td>
                             <td>{{ result.product.carton_quantity }}</td>
                             <td>{{ "{:,.2f}".format(result.product.unit_price) }} ج.م</td>
-                            <td><a href="{{ url_for('warehouse.warehouse_detail', warehouse_id=stock.warehouse_id) }}">{{ stock.warehouse.name }}</a></td>
                             <td><span class="product-warehouse-status {{ 'active' if stock.warehouse.is_active else 'inactive' }}">{{ 'نشط' if stock.warehouse.is_active else 'متوقف' }}</span></td>
                             <td class="stock-quantity">{{ stock.quantity|qty }}</td>
                             <td>{{ stock.updated_at.strftime('%Y-%m-%d %H:%M') if stock.updated_at else '—' }}</td>
@@ -54,11 +54,14 @@
                     {% else %}
                     {% set ns.row_count = ns.row_count + 1 %}
                     <tr data-product-result data-item-name="{{ result.product.item_name|lower }}" data-carton-number="{{ result.product.carton_number|default('', true)|lower }}">
+                        <td class="table-empty">—</td>
                         <td>{{ result.product.carton_number }}</td>
                         <td><strong>{{ result.product.item_name }}</strong></td>
                         <td>{{ result.product.carton_quantity }}</td>
                         <td>{{ "{:,.2f}".format(result.product.unit_price) }} ج.م</td>
-                        <td colspan="4" class="table-empty">لا يوجد رصيد حالي مسجل في المخازن المتاحة لك.</td>
+                        <td>—</td>
+                        <td class="stock-quantity">0</td>
+                        <td>—</td>
                     </tr>
                     {% endif %}
                 {% endfor %}

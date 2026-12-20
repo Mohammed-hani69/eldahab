@@ -85,7 +85,11 @@
                 {% for item in invoice.items %}
                 <tr class="{% if loop.index % 20 == 0 and not loop.last %}page-break-row{% endif %}">
                     <td class="item-cell">{{ loop.index }}</td>
-                    <td class="item-cell" style="font-weight:700;">{{ item.item_name }}</td>
+                    <td class="item-cell" style="font-weight:700;">
+                        {{ item.item_name }}
+                        {% set stock_line = warehouse_sales_lines.get(item.id) %}
+                        {% if stock_line and stock_line.product %}<div style="font-size:.72rem;font-weight:500;color:#667085;">رقم الصنف: {{ stock_line.product.carton_number }}</div>{% endif %}
+                    </td>
                     <td class="item-cell" style="text-align:center;">{{ item.quantity|qty }}</td>
                     <td class="item-cell" style="text-align:center;">{{ item.unit_type or 'ق' }}</td>
                     <td class="item-cell">{{ item.unit_price|qty }}</td>
