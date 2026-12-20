@@ -1551,13 +1551,14 @@ def invoice_add():
             flash('لا يمكن حفظ الفاتورة: يوجد منتج بدون سعر (' + '، '.join(no_price_items) + ')', 'danger')
             return render_template('invoice_form.html',
                 customers=customers, invoice=None, no_price=no_price_items,
-                PAYMENT_TYPES=PAYMENT_TYPES, **_invoice_stock_form_context())
+                form_data=dict(request.form), PAYMENT_TYPES=PAYMENT_TYPES,
+                **_invoice_stock_form_context())
         inventory_products, inventory_error = _invoice_stock_selection(request.form, indices_, required=True)
         if inventory_error:
             flash(inventory_error, 'danger')
             return render_template('invoice_form.html',
-                customers=customers, invoice=None, PAYMENT_TYPES=PAYMENT_TYPES,
-                **_invoice_stock_form_context())
+                customers=customers, invoice=None, form_data=dict(request.form),
+                PAYMENT_TYPES=PAYMENT_TYPES, **_invoice_stock_form_context())
 
         inv = Invoice(
             invoice_number=generate_invoice_number(),
@@ -1705,8 +1706,8 @@ def invoice_edit(invoice_id):
             if inventory_error:
                 flash(inventory_error, 'danger')
                 return render_template('invoice_form.html',
-                    customers=customers, invoice=inv, PAYMENT_TYPES=PAYMENT_TYPES,
-                    **_invoice_stock_form_context(inv))
+                    customers=customers, invoice=inv, form_data=dict(request.form),
+                    PAYMENT_TYPES=PAYMENT_TYPES, **_invoice_stock_form_context(inv))
         inv.modified_by = session.get('user_id')
         inv.customer_id = int(request.form['customer_id'])
         inv.shipping_company = request.form.get('shipping_company', '')
@@ -1733,7 +1734,8 @@ def invoice_edit(invoice_id):
             flash('لا يمكن حفظ الفاتورة: يوجد منتج بدون سعر (' + '، '.join(no_price_items) + ')', 'danger')
             return render_template('invoice_form.html',
                 customers=customers, invoice=inv, no_price=no_price_items,
-                PAYMENT_TYPES=PAYMENT_TYPES, **_invoice_stock_form_context(inv))
+                form_data=dict(request.form), PAYMENT_TYPES=PAYMENT_TYPES,
+                **_invoice_stock_form_context(inv))
 
         old_ptype = inv.payment_type
         inv.payment_type = request.form.get('payment_type', old_ptype or 'cash')
@@ -2967,8 +2969,8 @@ def purchase_add():
         if no_price_items:
             flash('لا يمكن حفظ امر الشراء: يوجد منتج بدون سعر (' + '، '.join(no_price_items) + ')', 'danger')
             return render_template('purchase_form.html', suppliers=suppliers,
-                no_price=no_price_items, PAYMENT_TYPES=PAYMENT_TYPES,
-                **_purchase_inventory_form_context())
+                no_price=no_price_items, form_data=dict(request.form),
+                PAYMENT_TYPES=PAYMENT_TYPES, **_purchase_inventory_form_context())
         purchase_indices = sorted({int(k.rsplit('_', 1)[1]) for k in request.form if k.startswith('item_name_')})
         inventory_products, inventory_error = _purchase_inventory_selection(
             request.form, purchase_indices
@@ -2976,7 +2978,7 @@ def purchase_add():
         if inventory_error:
             flash(inventory_error, 'danger')
             return render_template('purchase_form.html', suppliers=suppliers,
-                PAYMENT_TYPES=PAYMENT_TYPES,
+                form_data=dict(request.form), PAYMENT_TYPES=PAYMENT_TYPES,
                 **_purchase_inventory_form_context())
         p = Purchase(
             purchase_number=generate_purchase_number(),
@@ -3184,7 +3186,7 @@ def purchase_edit(purchase_id):
             if inventory_error:
                 flash(inventory_error, 'danger')
                 return render_template('purchase_form.html', suppliers=suppliers, purchase=p,
-                    PAYMENT_TYPES=PAYMENT_TYPES,
+                    form_data=dict(request.form), PAYMENT_TYPES=PAYMENT_TYPES,
                     installment_plan=SupplierInstallmentPlan.query.filter_by(purchase_id=p.id).first(),
                     **_purchase_inventory_form_context(p, receipt))
         p.modified_by = session.get('user_id')
@@ -3223,7 +3225,8 @@ def purchase_edit(purchase_id):
         if no_price_items:
             flash('لا يمكن حفظ امر الشراء: يوجد منتج بدون سعر (' + '، '.join(no_price_items) + ')', 'danger')
             return render_template('purchase_form.html', suppliers=suppliers, purchase=p,
-                no_price=no_price_items, PAYMENT_TYPES=PAYMENT_TYPES,
+                no_price=no_price_items, form_data=dict(request.form),
+                PAYMENT_TYPES=PAYMENT_TYPES,
                 installment_plan=SupplierInstallmentPlan.query.filter_by(purchase_id=p.id).first(),
                 **_purchase_inventory_form_context(p, receipt))
 
@@ -3235,7 +3238,7 @@ def purchase_edit(purchase_id):
                 receipt = WarehousePurchaseReceipt.query.filter_by(purchase_id=p.id).first()
                 flash(inventory_error, 'danger')
                 return render_template('purchase_form.html', suppliers=suppliers, purchase=p,
-                    PAYMENT_TYPES=PAYMENT_TYPES,
+                    form_data=dict(request.form), PAYMENT_TYPES=PAYMENT_TYPES,
                     installment_plan=SupplierInstallmentPlan.query.filter_by(purchase_id=p.id).first(),
                     **_purchase_inventory_form_context(p, receipt))
 

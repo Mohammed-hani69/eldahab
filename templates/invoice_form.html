@@ -927,24 +927,53 @@ document.querySelectorAll('#itemsBody .item-row').forEach(function(row) {
             e.preventDefault();
             return false;
         }
-        // التحقق المسبق: منع ارسال النموذج اذا وجد صنف له كمية بدون سعر
-        // حتى لا يضيع ما ادخله المستخدم (بدون ريلود)
-        var rows = document.querySelectorAll('#itemsBody .item-row');
+
+        document.querySelectorAll('#invoiceForm .input-error').forEach(function(input) {
+            input.classList.remove('input-error');
+        });
+
         var firstBad = null;
+        var customerInput = document.getElementById('customerInput');
+        var customerId = document.getElementById('customerId');
+        if (!customerId || !customerId.value) {
+            customerInput.classList.add('input-error');
+            firstBad = customerInput;
+        }
+
+        var rows = document.querySelectorAll('#itemsBody .item-row');
+        var hasFilledItem = false;
         rows.forEach(function(row) {
-            var name = row.querySelector('.item-name-input').value.trim();
-            var qty = parseFloat(row.querySelector('.item-qty').value) || 0;
-            var price = row.querySelector('.item-price').value.trim();
+            var nameInput = row.querySelector('.item-name-input');
+            var qtyInput = row.querySelector('.item-qty');
+            var priceInput = row.querySelector('.item-price');
+            var name = nameInput ? nameInput.value.trim() : '';
+            var qty = parseFloat(qtyInput ? qtyInput.value : '') || 0;
+            var price = priceInput ? priceInput.value.trim() : '';
+
+            if (name || qty > 0 || (price !== '' && parseFloat(price) > 0)) hasFilledItem = true;
+            if (name && qty <= 0) {
+                qtyInput.classList.add('input-error');
+                if (!firstBad) firstBad = qtyInput;
+            }
             if (name && qty > 0 && (price === '' || parseFloat(price) <= 0)) {
-                var priceInput = row.querySelector('.item-price');
                 priceInput.classList.add('input-error');
                 if (!firstBad) firstBad = priceInput;
             }
         });
+
+        if (!hasFilledItem) {
+            var firstName = document.querySelector('#itemsBody .item-name-input');
+            if (firstName) {
+                firstName.classList.add('input-error');
+                if (!firstBad) firstBad = firstName;
+            }
+        }
+
         if (firstBad) {
             e.preventDefault();
-            // اظهار اشعار داخلي بدل نافذة المتصفح
             var toast = document.getElementById('inlineToast');
+            toast.querySelector('strong').textContent = 'لا يمكن حفظ الفاتورة:';
+            toast.querySelector('div div').textContent = 'يرجى إكمال الحقول المظللة بالأحمر ثم اضغط حفظ من جديد.';
             toast.style.display = 'flex';
             toast.scrollIntoView({ behavior: 'smooth', block: 'center' });
             firstBad.focus();
@@ -1018,5 +1047,34 @@ document.querySelectorAll('#itemsBody .item-row').forEach(function(row) {
 })();
 
     if (document.getElementById('showBalanceCheck').checked) { toggleCustomerBalance(); }
+
+    const serverFormData = {{ form_data|default({})|tojson }};
+    function restoreServerFormData() {
+        if (!serverFormData || Object.keys(serverFormData).length === 0) return;
+
+        let maxItemIndex = -1;
+        Object.keys(serverFormData).forEach(function(name) {
+            const match = /^item_name_(\d+)$/.exec(name);
+            if (match) maxItemIndex = Math.max(maxItemIndex, parseInt(match[1], 10));
+        });
+        while (document.querySelectorAll('#itemsBody .item-row').length <= maxItemIndex) addRow();
+
+        Object.keys(serverFormData).forEach(function(name) {
+            document.querySelectorAll('#invoiceForm [name="' + CSS.escape(name) + '"]').forEach(function(control) {
+                if (control.type === 'checkbox' || control.type === 'radio') {
+                    control.checked = serverFormData[name] !== '';
+                } else if (control.tagName === 'SELECT') {
+                    control.value = serverFormData[name];
+                } else if (control.type !== 'file') {
+                    control.value = serverFormData[name];
+                }
+            });
+        });
+
+        togglePaymentFields();
+        calcGrandTotal();
+        if (document.getElementById('showBalanceCheck').checked) toggleCustomerBalance();
+    }
+    setTimeout(restoreServerFormData, 0);
 </script>
 {% endblock %}

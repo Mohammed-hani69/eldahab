@@ -35,8 +35,8 @@
     <div class="warehouse-list-heading">
         <h2>الأصناف والأرصدة</h2>
         <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;">
-            <label for="stockSearch" class="access-note">بحث باسم الصنف</label>
-            <input id="stockSearch" type="search" class="form-control" placeholder="اكتب اسم الصنف" autocomplete="off" style="max-width:260px;">
+            <label for="stockSearch" class="access-note">بحث باسم الصنف أو رقم الكرتونة</label>
+            <input id="stockSearch" type="search" class="form-control" placeholder="اسم الصنف أو رقم الكرتونة" autocomplete="off" style="max-width:280px;">
             <span class="warehouse-card-count" id="stockCount" data-total="{{ stocks|length }}">{{ stocks|length }} صنف</span>
         </div>
     </div>
@@ -45,7 +45,7 @@
             <thead><tr><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>زيادة / خصم</th>{% if g.warehouse_user.is_admin %}<th>الإجراءات</th>{% endif %}</tr></thead>
             <tbody>
                 {% for stock in stocks %}
-                <tr data-stock-row data-item-name="{{ stock.product.item_name|lower }}">
+                <tr data-stock-row data-item-name="{{ stock.product.item_name|lower }}" data-carton-number="{{ stock.product.carton_number|default('', true)|lower }}">
                     <td>{{ stock.product.carton_number }}</td>
                     <td>{{ stock.product.item_name }}</td>
                     <td>{{ stock.product.carton_quantity }}</td>
@@ -235,7 +235,9 @@ if (stockSearch) {
         var rows = Array.from(document.querySelectorAll('[data-stock-row]'));
         var visibleCount = 0;
         rows.forEach(function(row) {
-            var matches = row.dataset.itemName.includes(query);
+            var itemName = (row.dataset.itemName || '').toLocaleLowerCase();
+            var cartonNumber = (row.dataset.cartonNumber || '').toLocaleLowerCase();
+            var matches = !query || itemName.includes(query) || cartonNumber.includes(query);
             row.hidden = !matches;
             if (matches) visibleCount++;
         });
