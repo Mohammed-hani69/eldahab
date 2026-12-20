@@ -45,7 +45,7 @@
             <thead><tr><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>زيادة / خصم</th>{% if g.warehouse_user.is_admin %}<th>الإجراءات</th>{% endif %}</tr></thead>
             <tbody>
                 {% for stock in stocks %}
-                <tr data-stock-row data-item-name="{{ stock.product.item_name|lower }}" data-carton-number="{{ stock.product.carton_number|default('', true)|lower }}">
+                <tr data-stock-row data-stock-id="{{ stock.id }}" data-item-name="{{ stock.product.item_name|lower }}" data-carton-number="{{ stock.product.carton_number|default('', true)|lower }}">
                     <td>{{ stock.product.carton_number }}</td>
                     <td>{{ stock.product.item_name }}</td>
                     <td>{{ stock.product.carton_quantity }}</td>
@@ -53,9 +53,9 @@
                     <td class="stock-quantity">{{ "{:,.2f}".format(stock.quantity) }}</td>
                     <td>
                         <form method="POST" action="{{ url_for('warehouse.warehouse_stock_adjust', warehouse_id=warehouse.id, stock_id=stock.id) }}" class="stock-adjust-form">
-                            <select name="direction" class="access-select" aria-label="نوع تعديل الرصيد"><option value="add">زيادة</option><option value="remove">خصم</option></select>
-                            <input type="number" name="quantity" min="0.01" step="any" placeholder="كمية" required>
-                            <input type="text" name="note" maxlength="300" placeholder="سبب الزيادة أو الخصم" required>
+                            <select name="direction" class="access-select stock-bulk-direction" aria-label="نوع تعديل الرصيد"><option value="add">زيادة</option><option value="remove">خصم</option></select>
+                            <input type="number" name="quantity" class="stock-bulk-quantity" min="0.01" step="any" placeholder="كمية">
+                            <input type="text" name="note" class="stock-bulk-note" maxlength="300" placeholder="سبب الزيادة أو الخصم">
                             <button type="submit" class="access-icon-button" title="حفظ تعديل الرصيد"><i class="fa-solid fa-check"></i></button>
                         </form>
                     </td>
@@ -77,6 +77,12 @@
             </tbody>
         </table>
     </div>
+    {% if stocks %}
+    <div class="stock-bulk-actions">
+        <div id="stockBulkMessage" class="stock-bulk-message" role="status"></div>
+        <button type="button" id="stockBulkSave" class="access-button"><i class="fa-solid fa-floppy-disk"></i> حفظ للجميع</button>
+    </div>
+    {% endif %}
 </section>
 </section>
 
@@ -228,6 +234,75 @@
 {% block scripts %}
 {{ super() }}
 <script>
+var stockBulkSave = document.getElementById('stockBulkSave');
+if (stockBulkSave) {
+    stockBulkSave.addEventListener('click', function() {
+        var adjustments = [];
+        var firstBad = null;
+        var bulkMessage = document.getElementById('stockBulkMessage');
+
+        document.querySelectorAll('[data-stock-row]').forEach(function(row) {
+            var form = row.querySelector('.stock-adjust-form');
+            var quantityInput = form.querySelector('.stock-bulk-quantity');
+            var noteInput = form.querySelector('.stock-bulk-note');
+            var quantity = parseFloat(quantityInput.value);
+            var note = noteInput.value.trim();
+
+            quantityInput.classList.remove('input-error');
+            noteInput.classList.remove('input-error');
+
+            if (!quantityInput.value && !note) return;
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+                quantityInput.classList.add('input-error');
+                if (!firstBad) firstBad = quantityInput;
+            }
+            if (!note) {
+                noteInput.classList.add('input-error');
+                if (!firstBad) firstBad = noteInput;
+            }
+            if (quantityInput.value && note) {
+                adjustments.push({
+                    stock_id: Number(row.dataset.stockId),
+                    direction: form.querySelector('.stock-bulk-direction').value,
+                    quantity: quantity,
+                    note: note
+                });
+            }
+        });
+
+        if (firstBad) {
+            bulkMessage.className = 'stock-bulk-message is-error';
+            bulkMessage.textContent = 'أدخل الكمية والسبب لكل صنف تريد تعديله.';
+            firstBad.focus();
+            return;
+        }
+        if (adjustments.length === 0) {
+            bulkMessage.className = 'stock-bulk-message is-error';
+            bulkMessage.textContent = 'لم تضف أي كمية أو خصم للحفظ.';
+            return;
+        }
+
+        stockBulkSave.disabled = true;
+        bulkMessage.className = 'stock-bulk-message';
+        bulkMessage.textContent = 'جاري حفظ التعديلات...';
+
+        fetch('{{ url_for("warehouse.warehouse_stock_adjust_bulk", warehouse_id=warehouse.id) }}', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({adjustments: adjustments})
+        }).then(function(response) {
+            return response.json().then(function(data) { return {ok: response.ok, data: data}; });
+        }).then(function(result) {
+            if (!result.ok) throw new Error(result.data.error || 'تعذر حفظ التعديلات');
+            window.location.reload();
+        }).catch(function(error) {
+            stockBulkSave.disabled = false;
+            bulkMessage.className = 'stock-bulk-message is-error';
+            bulkMessage.textContent = error.message;
+        });
+    });
+}
+
 var stockSearch = document.getElementById('stockSearch');
 if (stockSearch) {
     stockSearch.addEventListener('input', function() {

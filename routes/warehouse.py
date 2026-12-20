@@ -1380,6 +1380,68 @@ def warehouse_stock_adjust(warehouse_id, stock_id):
 	return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
 
 
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/stock-adjustments/bulk', methods=['POST'])
+@warehouse_login_required
+def warehouse_stock_adjust_bulk(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	if not warehouse.is_active:
+		return jsonify(error='لا يمكن تعديل رصيد مخزن متوقف'), 400
+
+	payload = request.get_json(silent=True) or {}
+	adjustments = payload.get('adjustments')
+	if not isinstance(adjustments, list) or not adjustments:
+		return jsonify(error='لم تضف أي كمية أو خصم للحفظ'), 400
+
+	validated = []
+	seen_stock_ids = set()
+	for adjustment in adjustments:
+		if not isinstance(adjustment, dict):
+			return jsonify(error='بيانات التسوية غير صالحة'), 400
+		try:
+			stock_id = int(adjustment.get('stock_id'))
+			quantity = float(adjustment.get('quantity'))
+		except (TypeError, ValueError, OverflowError):
+			return jsonify(error='أدخل كمية صحيحة وسبب التسوية'), 400
+		direction = adjustment.get('direction')
+		note = str(adjustment.get('note', '')).strip()
+		if stock_id in seen_stock_ids:
+			return jsonify(error='يوجد تكرار لنفس الصنف في التعديلات'), 400
+		seen_stock_ids.add(stock_id)
+		if not math.isfinite(quantity) or quantity <= 0 or direction not in ('add', 'remove') or not note:
+			return jsonify(error='أدخل كمية صحيحة وسبب التسوية'), 400
+		validated.append((stock_id, quantity if direction == 'add' else -quantity, note))
+
+	stocks = {
+		stock.id: stock
+		for stock in WarehouseStock.query.filter(
+			WarehouseStock.warehouse_id == warehouse.id,
+			WarehouseStock.id.in_(seen_stock_ids),
+		).all()
+	}
+	if len(stocks) != len(validated):
+		return jsonify(error='هناك صنف غير موجود في المخزن المحدد'), 400
+
+	for stock_id, delta, note in validated:
+		stock = stocks[stock_id]
+		if stock.quantity + delta < 0:
+			return jsonify(error=f'لا يمكن خصم الرصيد إلى السالب للصنف {stock.product.item_name}'), 400
+
+	for stock_id, delta, note in validated:
+		stock = stocks[stock_id]
+		stock.quantity += delta
+		db.session.add(WarehouseStockMovement(
+			warehouse_id=warehouse.id,
+			product_id=stock.product_id,
+			warehouse_user_id=g.warehouse_user.id,
+			quantity_delta=delta,
+			movement_type='adjustment',
+			note=note,
+		))
+
+	db.session.commit()
+	return jsonify(success=True, count=len(validated))
+
+
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/<int:stock_id>/edit', methods=['GET', 'POST'])
 @warehouse_login_required
 @warehouse_admin_required
