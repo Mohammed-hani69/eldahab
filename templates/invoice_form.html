@@ -707,7 +707,6 @@ function selectInvoiceSuggestion(suggestion, input) {
     if (invoiceStockMode) {
         row.querySelector('.warehouse-product-id').value = suggestion.dataset.productId;
         input.value = suggestion.dataset.itemName;
-        row.querySelector('.item-price').value = suggestion.dataset.unitPrice;
         let carton = row.querySelector('.invoice-item-carton');
         if (!carton) {
             carton = document.createElement('small');
@@ -734,7 +733,7 @@ function fetchItemPrice(name, row, warehouseProductId) {
         .then(data => {
             if (data.found && data.selling_price > 0) {
                 const priceInput = row.querySelector('.item-price');
-                if (priceInput && !priceInput.value) {
+                if (priceInput) {
                     priceInput.value = data.selling_price;
                     calcRow(priceInput);
                 }

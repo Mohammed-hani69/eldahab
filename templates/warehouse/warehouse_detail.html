@@ -42,10 +42,11 @@
     </div>
     <div class="access-table-wrap">
         <table class="access-table stock-table">
-            <thead><tr><th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>زيادة / خصم</th>{% if g.warehouse_user.is_admin %}<th>الإجراءات</th>{% endif %}</tr></thead>
+            <thead><tr>{% if g.warehouse_user.is_admin %}<th><input type="checkbox" id="stockSelectAll" aria-label="تحديد كل الأصناف"></th>{% endif %}<th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>زيادة / خصم</th>{% if g.warehouse_user.is_admin %}<th>الإجراءات</th>{% endif %}</tr></thead>
             <tbody>
                 {% for stock in stocks %}
                 <tr data-stock-row data-stock-id="{{ stock.id }}" data-item-name="{{ stock.product.item_name|lower }}" data-carton-number="{{ stock.product.carton_number|default('', true)|lower }}">
+                    {% if g.warehouse_user.is_admin %}<td><input type="checkbox" class="stock-select-checkbox" value="{{ stock.id }}" aria-label="تحديد {{ stock.product.item_name }}"></td>{% endif %}
                     <td>{{ stock.product.carton_number }}</td>
                     <td>{{ stock.product.item_name }}</td>
                     <td>{{ stock.product.carton_quantity }}</td>
@@ -71,15 +72,16 @@
                     {% endif %}
                 </tr>
                 {% else %}
-                <tr data-stock-empty><td colspan="{{ 7 if g.warehouse_user.is_admin else 6 }}" class="table-empty">لا توجد أصناف في هذا المخزن بعد</td></tr>
+                <tr data-stock-empty><td colspan="{{ 8 if g.warehouse_user.is_admin else 7 }}" class="table-empty">لا توجد أصناف في هذا المخزن بعد</td></tr>
                 {% endfor %}
-                {% if stocks %}<tr data-stock-no-results hidden><td colspan="{{ 7 if g.warehouse_user.is_admin else 6 }}" class="table-empty">لا توجد أصناف مطابقة للبحث</td></tr>{% endif %}
+                {% if stocks %}<tr data-stock-no-results hidden><td colspan="{{ 8 if g.warehouse_user.is_admin else 7 }}" class="table-empty">لا توجد أصناف مطابقة للبحث</td></tr>{% endif %}
             </tbody>
         </table>
     </div>
     {% if stocks %}
     <div class="stock-bulk-actions">
         <div id="stockBulkMessage" class="stock-bulk-message" role="status"></div>
+        <button type="button" id="stockBulkDelete" class="access-button stock-bulk-delete"><i class="fa-solid fa-trash"></i> حذف المحدد</button>
         <button type="button" id="stockBulkSave" class="access-button"><i class="fa-solid fa-floppy-disk"></i> حفظ للجميع</button>
     </div>
     {% endif %}
@@ -234,6 +236,49 @@
 {% block scripts %}
 {{ super() }}
 <script>
+var stockSelectAll = document.getElementById('stockSelectAll');
+if (stockSelectAll) {
+    stockSelectAll.addEventListener('change', function() {
+        document.querySelectorAll('.stock-select-checkbox').forEach(function(checkbox) {
+            if (!checkbox.closest('tr').hidden) checkbox.checked = stockSelectAll.checked;
+        });
+    });
+}
+
+var stockBulkDelete = document.getElementById('stockBulkDelete');
+if (stockBulkDelete) {
+    stockBulkDelete.addEventListener('click', function() {
+        var selected = Array.from(document.querySelectorAll('.stock-select-checkbox:checked')).map(function(checkbox) {
+            return Number(checkbox.value);
+        });
+        var bulkMessage = document.getElementById('stockBulkMessage');
+        if (selected.length === 0) {
+            bulkMessage.className = 'stock-bulk-message is-error';
+            bulkMessage.textContent = 'حدد صنفاً واحداً على الأقل للحذف.';
+            return;
+        }
+        if (!confirm('هل تريد حذف الأصناف المحددة نهائياً من هذا المخزن؟ يجب أن يكون رصيدها صفرًا.')) return;
+
+        stockBulkDelete.disabled = true;
+        bulkMessage.className = 'stock-bulk-message';
+        bulkMessage.textContent = 'جاري حذف الأصناف المحددة...';
+        fetch('{{ url_for("warehouse.warehouse_stock_delete_bulk", warehouse_id=warehouse.id) }}', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({stock_ids: selected})
+        }).then(function(response) {
+            return response.json().then(function(data) { return {ok: response.ok, data: data}; });
+        }).then(function(result) {
+            if (!result.ok) throw new Error(result.data.error || 'تعذر حذف الأصناف المحددة');
+            window.location.reload();
+        }).catch(function(error) {
+            stockBulkDelete.disabled = false;
+            bulkMessage.className = 'stock-bulk-message is-error';
+            bulkMessage.textContent = error.message;
+        });
+    });
+}
+
 var stockBulkSave = document.getElementById('stockBulkSave');
 if (stockBulkSave) {
     stockBulkSave.addEventListener('click', function() {

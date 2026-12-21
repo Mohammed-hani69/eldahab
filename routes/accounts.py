@@ -642,6 +642,30 @@ def _rebuild_supplier_purchase_snapshots(supplier_id):
         pur.balance_after = current_balance
 
 
+def _remember_customer_item_prices(invoice):
+    db.session.flush()
+    saved_items = InvoiceItem.query.filter_by(invoice_id=invoice.id).order_by(InvoiceItem.id.asc()).all()
+    for item in saved_items:
+        if (item.quantity or 0) <= 0 or (item.unit_price or 0) <= 0:
+            continue
+        price = CustomerItemPrice.query.filter_by(
+            customer_id=invoice.customer_id,
+            item_name=item.item_name,
+        ).first()
+        if not price:
+            price = CustomerItemPrice(
+                customer_id=invoice.customer_id,
+                item_name=item.item_name,
+                unit_price=item.unit_price,
+                based_on_invoice_item_id=item.id,
+            )
+            db.session.add(price)
+        else:
+            price.unit_price = item.unit_price
+            price.based_on_invoice_item_id = item.id
+            price.updated_at = datetime.utcnow()
+
+
 def _rebuild_customer_invoice_snapshots(customer_id):
     """توحيد إجمالي المستحق في كل فواتير العميل مع الرصيد الحالي للعميل."""
     customer = Customer.query.get(customer_id)
@@ -1607,6 +1631,7 @@ def invoice_add():
                 db.session.flush()
                 inventory_items.append((item, stock))
         _save_invoice_stock_links(inv, bool(request.form.get('show_warehouse_name')), inventory_items)
+        _remember_customer_item_prices(inv)
         inv.total = total
         try:
             discount = float(request.form.get('discount', 0) or 0)
@@ -1804,6 +1829,7 @@ def invoice_edit(invoice_id):
                 bool(request.form.get('show_warehouse_name')),
                 inventory_items,
             )
+        _remember_customer_item_prices(inv)
         inv.total = total
         try:
             discount = float(request.form.get('discount', 0) or 0)

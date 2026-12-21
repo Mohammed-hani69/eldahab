@@ -1510,6 +1510,47 @@ def warehouse_product_delete(warehouse_id, stock_id):
 	return redirect(url_for('warehouse.warehouse_detail', warehouse_id=warehouse.id))
 
 
+@warehouse_bp.route('/warehouses/<int:warehouse_id>/products/delete-bulk', methods=['POST'])
+@warehouse_login_required
+@warehouse_admin_required
+def warehouse_stock_delete_bulk(warehouse_id):
+	warehouse = _warehouse_for_current_user(warehouse_id)
+	payload = request.get_json(silent=True) or {}
+	stock_ids = payload.get('stock_ids')
+	if not isinstance(stock_ids, list) or not stock_ids:
+		return jsonify(error='حدد صنفاً واحداً على الأقل للحذف'), 400
+
+	try:
+		ids = [int(stock_id) for stock_id in stock_ids]
+	except (TypeError, ValueError):
+		return jsonify(error='قائمة الأصناف المحددة غير صالحة'), 400
+	if len(ids) != len(set(ids)):
+		return jsonify(error='يوجد تكرار في الأصناف المحددة'), 400
+
+	stocks = WarehouseStock.query.filter(
+		WarehouseStock.warehouse_id == warehouse.id,
+		WarehouseStock.id.in_(ids),
+	).all()
+	if len(stocks) != len(ids):
+		return jsonify(error='يوجد صنف محدد غير موجود في هذا المخزن'), 400
+
+	non_zero = [stock.product.item_name for stock in stocks if abs(stock.quantity) > 1e-9]
+	if non_zero:
+		return jsonify(error='لا يمكن حذف الأصناف قبل تصفير رصيدها: ' + '، '.join(non_zero)), 400
+
+	for stock in stocks:
+		product = stock.product
+		db.session.delete(stock)
+		product.warehouse_id = None
+	try:
+		db.session.commit()
+	except SQLAlchemyError:
+		db.session.rollback()
+		return jsonify(error='تعذر حذف الأصناف المحددة'), 500
+
+	return jsonify(success=True, count=len(stocks))
+
+
 @warehouse_bp.route('/sales')
 @warehouse_login_required
 def warehouse_sales():
