@@ -650,6 +650,18 @@ def warehouse_admin_required(view):
 	return decorated_view
 
 
+def warehouse_import_required(view):
+	@wraps(view)
+	def decorated_view(*args, **kwargs):
+		user = getattr(g, 'current_user', None)
+		if not user or (not user.is_admin and not user.has_permission('warehouse_import')):
+			flash('ليس لديك صلاحية رفع بيانات المخازن', 'danger')
+			return redirect(url_for('warehouse.dashboard'))
+		return view(*args, **kwargs)
+
+	return decorated_view
+
+
 def _warehouse_for_current_user(warehouse_id):
 	warehouse = Warehouse.query.get_or_404(warehouse_id)
 	user = g.current_user
@@ -942,7 +954,7 @@ def _render_warehouse_detail(warehouse, import_result=None):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/import-template')
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_import_required
 def warehouse_product_import_template(warehouse_id):
 	_warehouse_for_current_user(warehouse_id)
 	workbook = Workbook()
@@ -966,7 +978,7 @@ def warehouse_product_import_template(warehouse_id):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/import/preview', methods=['POST'])
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_import_required
 def warehouse_product_import_preview(warehouse_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
 	if not warehouse.is_active:
@@ -1012,7 +1024,7 @@ def warehouse_product_import_preview(warehouse_id):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/import/confirm', methods=['POST'])
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_import_required
 def warehouse_product_import_confirm(warehouse_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
 	token = request.form.get('preview_token', '')

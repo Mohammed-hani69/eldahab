@@ -109,7 +109,7 @@
                     {% else %}
                     <p style="margin:0;color:var(--text-muted);font-size:0.82rem;">لا توجد مخازن متاحة لتعيينها.</p>
                     {% endif %}
-                    <p style="margin:12px 0 0;color:var(--text-muted);font-size:0.78rem;">الموظف يرى المخازن المحددة هنا فقط. يجب تفعيل «نظام المخازن» من صلاحيات الصفحات؛ وإلا فلن يتمكن من الدخول إلى أي مخزن.</p>
+                    <p style="margin:12px 0 0;color:var(--text-muted);font-size:0.78rem;">الموظف يرى المخازن المحددة هنا فقط. يجب تفعيل «نظام المخازن» من صلاحيات الصفحات؛ وتفعيل «رفع داتا المخازن» يعطيه إمكانية رفع ملفات Excel فقط دون منح صلاحيات الإدارة الكاملة.</p>
                 </div>
             </div>
             {% else %}
@@ -144,12 +144,17 @@
 {% block scripts %}
 <script>
 var warehousePagePermission = document.querySelector('input[name="permissions"][value="warehouse"]');
+var warehouseImportPermission = document.querySelector('input[name="permissions"][value="warehouse_import"]');
 var warehouseAccessInputs = document.querySelectorAll('input[name="warehouse_ids"]');
 function syncWarehouseAccessInputs() {
     var enabled = warehousePagePermission && warehousePagePermission.checked;
     warehouseAccessInputs.forEach(function(input) {
         input.disabled = !enabled;
     });
+    if (warehouseImportPermission) {
+        warehouseImportPermission.disabled = !enabled;
+        if (!enabled) warehouseImportPermission.checked = false;
+    }
 }
 
 function toggleAll(state) {

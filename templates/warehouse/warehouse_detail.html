@@ -111,7 +111,7 @@
             {% endif %}
         </div>
         {% endif %}
-        {% if g.warehouse_user.is_admin and warehouse.is_active %}
+        {% if (g.current_user.is_admin or g.current_user.has_permission('warehouse_import')) and warehouse.is_active %}
         <div class="excel-import-tools">
             <div>
                 <strong><i class="fa-solid fa-file-excel"></i> استيراد المنتجات من Excel</strong>
@@ -126,7 +126,7 @@
             </div>
         </div>
         {% else %}
-        <p class="access-note">رفع البيانات متاح لمدير المخازن فقط.</p>
+        <p class="access-note">رفع البيانات متاح للموظفين المصرح لهم بهذه الصلاحية فقط.</p>
         {% endif %}
     </section>
 </section>
