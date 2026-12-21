@@ -173,7 +173,6 @@ PAGES = {
     'purchase_add': {'name': 'امر شراء جديد', 'icon': 'fa-plus-circle', 'group': 'المشتريات'},
     'shipping': {'name': 'شركات الشحن', 'icon': 'fa-shipping-fast', 'group': 'الشحن'},
     'warehouse': {'name': 'نظام المخازن', 'icon': 'fa-warehouse', 'group': 'الادارة'},
-    'warehouse_import': {'name': 'رفع داتا المخازن', 'icon': 'fa-file-import', 'group': 'الادارة'},
     'employees': {'name': 'ادارة الموظفين', 'icon': 'fa-user-tie', 'group': 'الادارة'},
 }
 
@@ -1063,8 +1062,6 @@ def employees_list():
 
 def _save_employee_permissions(user, selected_pages, selected_warehouse_ids):
     valid_pages = [page for page in selected_pages if page in PAGES]
-    if 'warehouse' not in valid_pages:
-        valid_pages = [page for page in valid_pages if page != 'warehouse_import']
     UserPermission.query.filter_by(user_id=user.id).delete()
     for page in valid_pages:
         db.session.add(UserPermission(user_id=user.id, page=page))

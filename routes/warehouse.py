@@ -642,8 +642,9 @@ def warehouse_login_required(view):
 def warehouse_admin_required(view):
 	@wraps(view)
 	def decorated_view(*args, **kwargs):
-		if not getattr(g, 'current_user', None) or not g.current_user.is_admin:
-			flash('هذه الصفحة متاحة لمدير المخازن فقط', 'danger')
+		user = getattr(g, 'current_user', None)
+		if not user or (not user.is_admin and not user.has_permission('warehouse')):
+			flash('ليس لديك صلاحية إدارة المخازن', 'danger')
 			return redirect(url_for('warehouse.dashboard'))
 		return view(*args, **kwargs)
 
@@ -654,7 +655,7 @@ def warehouse_import_required(view):
 	@wraps(view)
 	def decorated_view(*args, **kwargs):
 		user = getattr(g, 'current_user', None)
-		if not user or (not user.is_admin and not user.has_permission('warehouse_import')):
+		if not user or (not user.is_admin and not user.has_permission('warehouse')):
 			flash('ليس لديك صلاحية رفع بيانات المخازن', 'danger')
 			return redirect(url_for('warehouse.dashboard'))
 		return view(*args, **kwargs)
@@ -683,14 +684,14 @@ def _warehouse_actor(user):
 		actor = WarehouseUser(
 			username=f'account_{user.id}_{user.username}',
 			full_name=user.full_name or user.username,
-			is_admin=user.is_admin,
+			is_admin=user.is_admin or user.has_permission('warehouse'),
 			account_user_id=user.id,
 			password_hash=generate_password_hash(secrets.token_urlsafe(32)),
 		)
 		db.session.add(actor)
 		db.session.flush()
 	actor.full_name = user.full_name or user.username
-	actor.is_admin = user.is_admin
+	actor.is_admin = user.is_admin or user.has_permission('warehouse')
 	actor.is_active = user.is_active
 	return actor
 

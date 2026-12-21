@@ -144,17 +144,12 @@
 {% block scripts %}
 <script>
 var warehousePagePermission = document.querySelector('input[name="permissions"][value="warehouse"]');
-var warehouseImportPermission = document.querySelector('input[name="permissions"][value="warehouse_import"]');
 var warehouseAccessInputs = document.querySelectorAll('input[name="warehouse_ids"]');
 function syncWarehouseAccessInputs() {
     var enabled = warehousePagePermission && warehousePagePermission.checked;
     warehouseAccessInputs.forEach(function(input) {
         input.disabled = !enabled;
     });
-    if (warehouseImportPermission) {
-        warehouseImportPermission.disabled = !enabled;
-        if (!enabled) warehouseImportPermission.checked = false;
-    }
 }
 
 function toggleAll(state) {
