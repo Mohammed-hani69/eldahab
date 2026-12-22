@@ -3857,9 +3857,7 @@ def api_item_price():
             customer_id=int(customer_id),
             item_name=name
         ).first()
-        if customer_price and customer_price.unit_price > 0 and (
-            not cust_inv_item or customer_price.based_on_invoice_item_id >= cust_inv_item.id
-        ):
+        if customer_price and customer_price.unit_price > 0:
             return jsonify({
                 'found': True,
                 'selling_price': customer_price.unit_price,
