@@ -759,6 +759,7 @@ def warehouse_product_search_page():
 
 		if accessible_warehouse_ids is None or accessible_warehouse_ids:
 			products_query = WarehouseProduct.query.filter(
+				WarehouseProduct.warehouse_id.isnot(None),
 				db.or_(
 					WarehouseProduct.item_name.ilike(f'%{search_query}%'),
 					WarehouseProduct.carton_number.ilike(f'%{search_query}%'),
@@ -824,6 +825,7 @@ def warehouse_product_name_suggestions():
 		return jsonify([])
 
 	products_query = db.session.query(WarehouseProduct.item_name).filter(
+		WarehouseProduct.warehouse_id.isnot(None),
 		WarehouseProduct.item_name.ilike(f'%{search_query}%'),
 	)
 	if not g.current_user.is_admin:
