@@ -3,6 +3,7 @@ import uuid
 import json
 from functools import wraps
 from flask import Flask, abort, render_template, request, redirect, url_for, flash, jsonify, session, g
+from flask.wrappers import Request as FlaskRequest
 from werkzeug.utils import secure_filename
 from models import (db, Customer, Invoice, InvoiceItem, CustomerItemPrice, Payment, Return, ReturnItem,
                     Supplier, Purchase, PurchaseItem, SupplierPayment,
@@ -32,12 +33,36 @@ from routes.warehouse import (
 )
 
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+INVOICE_ENDPOINTS = {'invoice_add', 'invoice_edit'}
+
+
+class InvoiceRequest(FlaskRequest):
+    @property
+    def max_content_length(self):
+        if self.endpoint in INVOICE_ENDPOINTS:
+            return None
+        return super().max_content_length
+
+    @property
+    def max_form_memory_size(self):
+        if self.endpoint in INVOICE_ENDPOINTS:
+            return None
+        return super().max_form_memory_size
+
+    @property
+    def max_form_parts(self):
+        if self.endpoint in INVOICE_ENDPOINTS:
+            return None
+        return super().max_form_parts
+
+
 app = Flask(
     __name__,
     template_folder=os.path.join(PROJECT_ROOT, 'templates'),
     static_folder=os.path.join(PROJECT_ROOT, 'static'),
     instance_path=os.path.join(PROJECT_ROOT, 'instance')
 )
+app.request_class = InvoiceRequest
 app.config['SECRET_KEY'] = 'eldahab-trading-secret-2026'
 app.config['SQLALCHEMY_DATABASE_URI'] = 'sqlite:///eldahab.db'
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
