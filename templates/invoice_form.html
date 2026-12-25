@@ -837,7 +837,11 @@ document.querySelectorAll('#itemsBody .item-row').forEach(function(row) {
 
     function releaseLock() {
         if (currentCustomerId && lockAcquired) {
-            navigator.sendBeacon('/api/unlock-entity', JSON.stringify({type: 'customer', id: currentCustomerId}));
+            var payload = new Blob(
+                [JSON.stringify({type: 'customer', id: currentCustomerId})],
+                {type: 'application/json'}
+            );
+            navigator.sendBeacon('/api/unlock-entity', payload);
             lockAcquired = false;
         }
         stopHeartbeat();
