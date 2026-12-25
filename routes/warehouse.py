@@ -633,6 +633,7 @@ def warehouse_login_required(view):
 		g.can_access_accounts = user.is_admin or any(
 			permission.page not in ('warehouse', 'employees') for permission in user.permissions
 		)
+		g.can_manage_products = user.is_admin or user.has_permission('product_add')
 		g.warehouse_user = _warehouse_actor(user)
 		return view(*args, **kwargs)
 
@@ -645,6 +646,18 @@ def warehouse_admin_required(view):
 		user = getattr(g, 'current_user', None)
 		if not user or (not user.is_admin and not user.has_permission('warehouse')):
 			flash('ليس لديك صلاحية إدارة المخازن', 'danger')
+			return redirect(url_for('warehouse.dashboard'))
+		return view(*args, **kwargs)
+
+	return decorated_view
+
+
+def warehouse_product_admin_required(view):
+	@wraps(view)
+	def decorated_view(*args, **kwargs):
+		user = getattr(g, 'current_user', None)
+		if not user or (not user.is_admin and not user.has_permission('product_add')):
+			flash('ليس لديك صلاحية إضافة أو تعديل الأصناف', 'danger')
 			return redirect(url_for('warehouse.dashboard'))
 		return view(*args, **kwargs)
 
@@ -1112,7 +1125,7 @@ def warehouse_product_import_confirm(warehouse_id):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/add', methods=['GET', 'POST'])
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_product_admin_required
 def warehouse_product_add(warehouse_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
 	products = WarehouseProduct.query.filter_by(
@@ -1459,7 +1472,7 @@ def warehouse_stock_adjust_bulk(warehouse_id):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/<int:stock_id>/edit', methods=['GET', 'POST'])
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_product_admin_required
 def warehouse_product_edit(warehouse_id, stock_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
 	stock = WarehouseStock.query.filter_by(id=stock_id, warehouse_id=warehouse.id).first_or_404()
@@ -1500,7 +1513,7 @@ def warehouse_product_edit(warehouse_id, stock_id):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/<int:stock_id>/delete', methods=['POST'])
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_product_admin_required
 def warehouse_product_delete(warehouse_id, stock_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
 	stock = WarehouseStock.query.filter_by(
@@ -1527,7 +1540,7 @@ def warehouse_product_delete(warehouse_id, stock_id):
 
 @warehouse_bp.route('/warehouses/<int:warehouse_id>/products/delete-bulk', methods=['POST'])
 @warehouse_login_required
-@warehouse_admin_required
+@warehouse_product_admin_required
 def warehouse_stock_delete_bulk(warehouse_id):
 	warehouse = _warehouse_for_current_user(warehouse_id)
 	payload = request.get_json(silent=True) or {}

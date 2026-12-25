@@ -173,6 +173,7 @@ PAGES = {
     'purchase_add': {'name': 'امر شراء جديد', 'icon': 'fa-plus-circle', 'group': 'المشتريات'},
     'shipping': {'name': 'شركات الشحن', 'icon': 'fa-shipping-fast', 'group': 'الشحن'},
     'warehouse': {'name': 'نظام المخازن', 'icon': 'fa-warehouse', 'group': 'الادارة'},
+    'product_add': {'name': 'اضافة وتعديل الاصناف', 'icon': 'fa-boxes-stacked', 'group': 'الادارة'},
     'employees': {'name': 'ادارة الموظفين', 'icon': 'fa-user-tie', 'group': 'الادارة'},
 }
 

@@ -13,6 +13,8 @@
         <div class="warehouse-actions">
             {% if g.warehouse_user.is_admin %}
             <a href="{{ url_for('warehouse.warehouse_edit', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-pen"></i> تعديل المخزن</a>
+            {% endif %}
+            {% if g.can_manage_products %}
             <a class="access-button small" href="{{ url_for('warehouse.warehouse_product_add', warehouse_id=warehouse.id) }}"><i class="fa-solid fa-plus"></i> إضافة صنف</a>
             {% endif %}
             {% if destination_warehouses %}
@@ -42,11 +44,11 @@
     </div>
     <div class="access-table-wrap">
         <table class="access-table stock-table">
-            <thead><tr>{% if g.warehouse_user.is_admin %}<th><input type="checkbox" id="stockSelectAll" aria-label="تحديد كل الأصناف"></th>{% endif %}<th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>زيادة / خصم</th>{% if g.warehouse_user.is_admin %}<th>الإجراءات</th>{% endif %}</tr></thead>
+            <thead><tr>{% if g.can_manage_products %}<th><input type="checkbox" id="stockSelectAll" aria-label="تحديد كل الأصناف"></th>{% endif %}<th>رقم الكرتونة</th><th>اسم الصنف</th><th>قطع/كرتونة</th><th>سعر القطعة</th><th>الرصيد بالقطع</th><th>زيادة / خصم</th>{% if g.can_manage_products %}<th>الإجراءات</th>{% endif %}</tr></thead>
             <tbody>
                 {% for stock in stocks %}
                 <tr data-stock-row data-stock-id="{{ stock.id }}" data-item-name="{{ stock.product.item_name|lower }}" data-carton-number="{{ stock.product.carton_number|default('', true)|lower }}">
-                    {% if g.warehouse_user.is_admin %}<td><input type="checkbox" class="stock-select-checkbox" value="{{ stock.id }}" aria-label="تحديد {{ stock.product.item_name }}"></td>{% endif %}
+                    {% if g.can_manage_products %}<td><input type="checkbox" class="stock-select-checkbox" value="{{ stock.id }}" aria-label="تحديد {{ stock.product.item_name }}"></td>{% endif %}
                     <td>{{ stock.product.carton_number }}</td>
                     <td>{{ stock.product.item_name }}</td>
                     <td>{{ stock.product.carton_quantity }}</td>
@@ -60,7 +62,7 @@
                             <button type="submit" class="access-icon-button" title="حفظ تعديل الرصيد"><i class="fa-solid fa-check"></i></button>
                         </form>
                     </td>
-                    {% if g.warehouse_user.is_admin %}
+                    {% if g.can_manage_products %}
                     <td class="stock-actions-cell">
                         <div class="stock-actions">
                             <a class="access-icon-button stock-action-button edit-stock-link" href="{{ url_for('warehouse.warehouse_product_edit', warehouse_id=warehouse.id, stock_id=stock.id) }}" title="تعديل بيانات الصنف" aria-label="تعديل بيانات الصنف"><i class="fa-solid fa-pen"></i></a>
@@ -72,16 +74,18 @@
                     {% endif %}
                 </tr>
                 {% else %}
-                <tr data-stock-empty><td colspan="{{ 8 if g.warehouse_user.is_admin else 7 }}" class="table-empty">لا توجد أصناف في هذا المخزن بعد</td></tr>
+                <tr data-stock-empty><td colspan="{{ 8 if g.can_manage_products else 7 }}" class="table-empty">لا توجد أصناف في هذا المخزن بعد</td></tr>
                 {% endfor %}
-                {% if stocks %}<tr data-stock-no-results hidden><td colspan="{{ 8 if g.warehouse_user.is_admin else 7 }}" class="table-empty">لا توجد أصناف مطابقة للبحث</td></tr>{% endif %}
+                {% if stocks %}<tr data-stock-no-results hidden><td colspan="{{ 8 if g.can_manage_products else 7 }}" class="table-empty">لا توجد أصناف مطابقة للبحث</td></tr>{% endif %}
             </tbody>
         </table>
     </div>
     {% if stocks %}
     <div class="stock-bulk-actions">
         <div id="stockBulkMessage" class="stock-bulk-message" role="status"></div>
+        {% if g.can_manage_products %}
         <button type="button" id="stockBulkDelete" class="access-button stock-bulk-delete"><i class="fa-solid fa-trash"></i> حذف المحدد</button>
+        {% endif %}
         <button type="button" id="stockBulkSave" class="access-button"><i class="fa-solid fa-floppy-disk"></i> حفظ للجميع</button>
     </div>
     {% endif %}
